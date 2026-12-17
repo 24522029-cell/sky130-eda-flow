@@ -1,0 +1,5 @@
+* TG_xs (schematic): en -> gate PMOS, enb -> gate NMOS; Wptg=0.84 Wntg=0.42 Lm=0.26
+.subckt TG X Y en enb VDD VSS
+XM1 Y en X VDD sky130_fd_pr__pfet_01v8 L=0.26 W=0.84 nf=1
+XM2 Y enb X VSS sky130_fd_pr__nfet_01v8 L=0.26 W=0.42 nf=1
+.ends

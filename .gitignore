@@ -1,0 +1,22 @@
+# generated results
+ket_qua/
+pcell_report*/
+logs/
+*.log
+*.raw
+*.lyrdb
+*.lvsdb
+versions.snapshot.env
+# scratch / archives / binaries
+tests/_ctl_tmp.py
+__pycache__/
+*.pyc
+*.bak
+*.bak.*
+*.tgz
+*.zip
+*.docx
+.venv/
+venv-*/
+.DS_Store
+Thumbs.db

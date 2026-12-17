@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# check_all.sh - chay check_cell cho moi file cau hinh *.conf trong mot thu muc va in bang tong hop
+# Cach dung: check_all [thu_muc_chua_conf] [-n]     (mac dinh: thu muc hien tai)
+DIR=${1:-.}; shift 2>/dev/null; EXTRA="$*"
+CHECK=$(command -v check_cell || echo "$(dirname "$0")/check_cell")
+confs=$(ls "$DIR"/*.conf 2>/dev/null); [ -n "$confs" ] || { echo "Khong co file .conf trong $DIR"; exit 1; }
+printf "\n%-10s %-9s %-9s %-9s %-9s %s\n" MACH DRC_KL LVS_KL DRC_MAG LVS_NG "THU MUC KET QUA"
+rows=()
+for c in $confs; do
+  out=$(bash "$CHECK" -f "$c" $EXTRA 2>&1)
+  sum=$(echo "$out" | awk -F'Thu muc ket qua: ' '/Thu muc ket qua/{print $2}')
+  g() { echo "$out" | grep -E "^$1" | awk '{for(i=1;i<=NF;i++) if($i~/^(PASS|FAIL|LOI|BO)/){print $i; exit}}'; }
+  name=$(basename "$c" .conf)
+  rows+=("$(printf "%-10s %-9s %-9s %-9s %-9s %s" "$name" "$(g '1\.')" "$(g '2\.')" "$(g '3a\.|3-4\.')" "$(g '4\.|3-4\.')" "$sum")")
+  printf "%s\n" "${rows[-1]}"
+done

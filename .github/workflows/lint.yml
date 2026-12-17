@@ -1,0 +1,24 @@
+name: lint
+on: [push, pull_request]
+jobs:
+  checks:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: shellcheck
+        run: |
+          sudo apt-get update && sudo apt-get install -y shellcheck
+          shellcheck -x -S warning install/*.sh tools/*.sh tests/*.sh flow/check_cell flow/check_all flow/klayout-sky130 || true
+          bash -n install/*.sh tools/*.sh tests/*.sh flow/check_cell flow/check_all
+      - name: python syntax
+        run: python3 -m py_compile tests/*.py tools/*.py klayout/src/*.py designs/fa_tg/*.py
+      - name: PCell geometry checks (pip klayout, no PDK needed)
+        run: |
+          python3 -m pip install "klayout>=0.30,<0.31"
+          export KLAYOUT_PATH="$PWD/klayout/sky130_fa"
+          python3 tests/via_geom_check.py
+          python3 tests/fet_variants_check.py
+      - name: .lym is in sync with klayout/src
+        run: |
+          python3 tools/build_lym.py
+          git diff --exit-code klayout/sky130_fa/pymacros/sky130_via_pcells.lym

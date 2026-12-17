@@ -1,0 +1,59 @@
+* Testbench FA_TG_xs cho check_cell (truoc / sau layout)
+* Theo ke hoach project: 6 chuyen doi mot-ngo-vao 100>101>100>110>010>110>100 (A B Cin),
+* do 12 delay 50%->50% (Sum va Cout), Pavg = VDD*|I(Vfa)|, PDP = Pavg*tpd.
+* Ngo vao qua driver INV 0.84/0.42 L=0.15; moi ngo ra tai FO4 (4 INV cung co).
+* Nguon FA (Vfa) tach rieng khoi nguon driver/tai (Vio).
+* RUNNAME duoc check_cell thay bang pre / post_c / post_rc.
+* Cua so phong to cho do thi (check_cell doc cac dong ZOOM):
+* ZOOM 5.0n 6.2n
+* ZOOM 15.0n 16.5n
+* ZOOM 30.0n 31.5n
+.param SUP=1.8
+.subckt DRV A Y VDD VSS
+XMp Y A VDD VDD sky130_fd_pr__pfet_01v8 L=0.15 W=0.84 nf=1
+XMn Y A VSS VSS sky130_fd_pr__nfet_01v8 L=0.15 W=0.42 nf=1
+.ends
+Vio  vio 0 {SUP}
+Vfa  vfa 0 {SUP}
+* nguon dao (driver dao lai): trang thai moi 5 ns, chuyen doi tai 5,10,15,20,25,30 ns
+Van an 0 pwl(0 0  20n 0  20.1n {SUP}  25n {SUP}  25.1n 0)
+Vbn bn 0 pwl(0 {SUP}  15n {SUP}  15.1n 0  30n 0  30.1n {SUP})
+Vcn cn 0 pwl(0 {SUP}  5n {SUP}  5.1n 0  10n 0  10.1n {SUP})
+Xda an a   vio 0 DRV
+Xdb bn b   vio 0 DRV
+Xdc cn cin vio 0 DRV
+Xdut a b cin sum cout vfa 0 FA_TG_xs
+Xs1 sum s1 vio 0 DRV
+Xs2 sum s2 vio 0 DRV
+Xs3 sum s3 vio 0 DRV
+Xs4 sum s4 vio 0 DRV
+Xc1 cout c1 vio 0 DRV
+Xc2 cout c2 vio 0 DRV
+Xc3 cout c3 vio 0 DRV
+Xc4 cout c4 vio 0 DRV
+.tran 2p 35n
+.control
+run
+* 1: Cin len (t=5n)  2: Cin xuong (10n)  3: B len (15n)  4: A xuong (20n)  5: A len (25n)  6: B xuong (30n)
+meas tran s1 TRIG v(cin) VAL=0.9 TD=4.7n CROSS=1 TARG v(sum) VAL=0.9 TD=4.7n CROSS=1
+meas tran c1 TRIG v(cin) VAL=0.9 TD=4.7n CROSS=1 TARG v(cout) VAL=0.9 TD=4.7n CROSS=1
+meas tran s2 TRIG v(cin) VAL=0.9 TD=9.7n CROSS=1 TARG v(sum) VAL=0.9 TD=9.7n CROSS=1
+meas tran c2 TRIG v(cin) VAL=0.9 TD=9.7n CROSS=1 TARG v(cout) VAL=0.9 TD=9.7n CROSS=1
+meas tran s3 TRIG v(b) VAL=0.9 TD=14.7n CROSS=1 TARG v(sum) VAL=0.9 TD=14.7n CROSS=1
+meas tran c3 TRIG v(b) VAL=0.9 TD=14.7n CROSS=1 TARG v(cout) VAL=0.9 TD=14.7n CROSS=1
+meas tran s4 TRIG v(a) VAL=0.9 TD=19.7n CROSS=1 TARG v(sum) VAL=0.9 TD=19.7n CROSS=1
+meas tran c4 TRIG v(a) VAL=0.9 TD=19.7n CROSS=1 TARG v(cout) VAL=0.9 TD=19.7n CROSS=1
+meas tran s5 TRIG v(a) VAL=0.9 TD=24.7n CROSS=1 TARG v(sum) VAL=0.9 TD=24.7n CROSS=1
+meas tran c5 TRIG v(a) VAL=0.9 TD=24.7n CROSS=1 TARG v(cout) VAL=0.9 TD=24.7n CROSS=1
+meas tran s6 TRIG v(b) VAL=0.9 TD=29.7n CROSS=1 TARG v(sum) VAL=0.9 TD=29.7n CROSS=1
+meas tran c6 TRIG v(b) VAL=0.9 TD=29.7n CROSS=1 TARG v(cout) VAL=0.9 TD=29.7n CROSS=1
+meas tran ifa AVG i(vfa) FROM=4n TO=35n
+let tpd_sum = (s1+s2+s3+s4+s5+s6)/6
+let tpd_cout = (c1+c2+c3+c4+c5+c6)/6
+let tpd = (tpd_sum+tpd_cout)/2
+let pavg = abs(ifa)*1.8
+let pdp = pavg*tpd
+print tpd_sum tpd_cout tpd pavg pdp
+write wave_RUNNAME.raw v(a) v(b) v(cin) v(sum) v(cout)
+.endc
+.end

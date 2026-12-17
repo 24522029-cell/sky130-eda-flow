@@ -1,0 +1,5 @@
+* Inv_xs (schematic): PMOS 1.8/0.26, NMOS 0.42/0.26
+.subckt INV X Y VDD VSS
+XM1 Y X VDD VDD sky130_fd_pr__pfet_01v8 L=0.26 W=1.8 nf=1
+XM2 Y X VSS VSS sky130_fd_pr__nfet_01v8 L=0.26 W=0.42 nf=1
+.ends

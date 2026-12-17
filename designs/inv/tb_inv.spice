@@ -1,0 +1,27 @@
+* Testbench INV: driver INV 0.84/0.42 L=0.15 -> DUT -> tai FO4
+.param SUP=1.8
+.subckt DRV A Y VDD VSS
+XMp Y A VDD VDD sky130_fd_pr__pfet_01v8 L=0.15 W=0.84 nf=1
+XMn Y A VSS VSS sky130_fd_pr__nfet_01v8 L=0.15 W=0.42 nf=1
+.ends
+Vdd  vdd  0 {SUP}
+Vdut vdut 0 {SUP}
+Vin  in   0 pulse(0 {SUP} 1n 100p 100p 4.9n 10n)
+Xd   in x vdd 0 DRV
+Xdut x y vdut 0 INV
+Xl1  y l1 vdd 0 DRV
+Xl2  y l2 vdd 0 DRV
+Xl3  y l3 vdd 0 DRV
+Xl4  y l4 vdd 0 DRV
+.tran 2p 22n
+.control
+run
+meas tran tphl TRIG v(x) VAL=0.9 RISE=2 TARG v(y) VAL=0.9 FALL=2
+meas tran tplh TRIG v(x) VAL=0.9 FALL=2 TARG v(y) VAL=0.9 RISE=2
+meas tran iavg AVG i(vdut) FROM=11n TO=21n
+let tpd = (tphl+tplh)/2
+let pavg = -iavg*1.8
+let pdp = pavg*tpd
+print tpd pavg pdp
+.endc
+.end

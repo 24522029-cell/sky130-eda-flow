@@ -1,0 +1,294 @@
+#!/usr/bin/env bash
+# =============================================================================
+# check_cell.sh - quy trinh kiem tra layout SKY130 dung chung cho moi mach
+#   1. DRC KLayout (sky130A.lydrc, bat FEOL)      2. LVS KLayout (sky130.lvs)
+#   3. DRC + trich netlist/ky sinh C, RC (magic)  4. LVS netgen (netlist magic)
+#   5. Mo phong truoc / sau layout (ngspice)  - chi khi co testbench (-b)
+#
+# Cach dung:
+#   check_cell.sh -g <layout.gds> -t <TOP_CELL> -s <schematic.spice> \
+#                 [-b <testbench.spice>] [-c tt] [-o <thu_muc_ket_qua>] [-n]
+#     -g  file GDS                 -t  ten top cell trong GDS
+#     -s  netlist schematic (xschem, Options -> LVS netlist). Phai co .subckt <TOP_CELL>
+#     -b  testbench (tuy chon). Quy uoc:
+#           * KHONG ghi .lib mo hinh (script tu them theo -c)
+#           * goi DUT bang:  X... <cac net> <TOP_CELL>   (thu tu chan nhu .subckt schematic)
+#           * khong .include netlist DUT (script tu them ban pre / post_c / post_rc)
+#           * ket qua do bang .meas hoac print/echo dang "ten = gia_tri" trong .control
+#     -c  corner mo hinh (tt, ss, ff, sf, fs). Mac dinh tt
+#     -o  thu muc ket qua. Mac dinh ./check_<TOP_CELL>
+#     -n  bo qua magic/netgen/ky sinh (chi DRC + LVS KLayout + mo phong truoc layout)
+#     -f  file cau hinh mach (<ten>.conf) thay cho -g/-t/-s/-b/-c/-o, vd:
+#           GDS=../inv_fixed.gds  TOP=INV  SCH=inv_sch.spice  TB=tb_inv.spice  CORNER=tt
+#         duong dan tuong doi tinh tu thu muc chua file .conf; OUT mac dinh = ket_qua/<ten file .conf>
+#
+# Bien moi truong: PDK_ROOT (mac dinh ~/eda_tools/pdk/share/pdk)
+# Ket qua tong hop: <thu_muc_ket_qua>/summary.txt
+# =============================================================================
+set -u
+usage() { sed -n '2,29p' "$0" | sed 's/^# \{0,1\}//'; exit 1; }
+
+GDS= TOP= SCH= TB= CORNER=tt OUT= NOMAGIC=0 CONF=
+while getopts "g:t:s:b:c:o:f:nh" opt; do
+  case $opt in
+    f) CONF=$OPTARG ;;
+    g) GDS=$OPTARG ;; t) TOP=$OPTARG ;; s) SCH=$OPTARG ;; b) TB=$OPTARG ;;
+    c) CORNER=$OPTARG ;; o) OUT=$OPTARG ;; n) NOMAGIC=1 ;; *) usage ;;
+  esac
+done
+if [ -n "$CONF" ]; then
+  [ -f "$CONF" ] || { echo "Khong tim thay file cau hinh: $CONF"; exit 1; }
+  CDIR=$(cd "$(dirname "$CONF")" && pwd)
+  C_OUT=$OUT C_CORNER=$CORNER; OUT= ; . "$CONF"
+  rel() { case "$1" in ""|/*|~*) echo "$1" ;; *) echo "$CDIR/$1" ;; esac; }
+  GDS=$(rel "$GDS"); SCH=$(rel "$SCH"); TB=$(rel "${TB:-}")
+  OUT=${C_OUT:-$(rel "${OUT:-ket_qua/$(basename "$CONF" .conf)}")}
+  [ "$C_CORNER" != tt ] && CORNER=$C_CORNER
+fi
+[ -n "$GDS" ] && [ -n "$TOP" ] && [ -n "$SCH" ] || usage
+abspath() { python3 -c 'import os,sys;print(os.path.abspath(os.path.expanduser(sys.argv[1])))' "$1"; }
+GDS=$(abspath "$GDS"); SCH=$(abspath "$SCH"); [ -n "$TB" ] && TB=$(abspath "$TB")
+OUT=$(abspath "${OUT:-./check_$TOP}")
+for f in "$GDS" "$SCH" ${TB:+"$TB"}; do [ -f "$f" ] || { echo "Khong tim thay file: $f"; exit 1; }; done
+
+export PDK_ROOT="${PDK_ROOT:-$HOME/eda_tools/pdk/share/pdk}"
+TECH="$PDK_ROOT/sky130A/libs.tech"
+KLAYOUT=${KLAYOUT:-klayout}
+mkdir -p "$OUT"; cd "$OUT" || exit 1
+SUM="$OUT/summary.txt"; : > "$SUM"
+note() { echo "$*" | tee -a "$SUM"; }
+stat() { printf "%-34s %s\n" "$1" "$2" | tee -a "$SUM"; }
+
+note "check_cell.sh  $(date '+%F %T')"
+note "GDS=$GDS  TOP=$TOP"
+note "SCH=$SCH  TB=${TB:--}  CORNER=$CORNER"
+note "PDK_ROOT=$PDK_ROOT"
+note "------------------------------------------------------------------"
+
+grep -qiE "^\.subckt[[:space:]]+$TOP([[:space:]]|$)" "$SCH" || \
+  note "CANH BAO: schematic khong co '.subckt $TOP' -> LVS se khong khop ten cell"
+
+# --------------------------------------------------------------- 1. DRC KLayout
+sed -E 's/^FEOL[[:space:]]*=[[:space:]]*false/FEOL = true/' "$TECH/klayout/drc/sky130A.lydrc" > drc_klayout.lydrc
+$KLAYOUT -b -r drc_klayout.lydrc -rd input="$GDS" -rd report="$OUT/drc_klayout.lyrdb" > drc_klayout.log 2>&1
+if [ -f drc_klayout.lyrdb ]; then
+  n=$(python3 - <<'PY'
+import xml.etree.ElementTree as ET
+from collections import Counter
+r=ET.parse("drc_klayout.lyrdb").getroot(); items=r.find("items")
+c=Counter(i.find("category").text.strip("'") for i in items) if items is not None else Counter()
+open("drc_klayout_errors.txt","w").write("".join("%s: %d\n"%kv for kv in c.most_common()))
+print(sum(c.values()))
+PY
+)
+  stat "1. DRC KLayout" "$([ "$n" = 0 ] && echo "PASS (0 loi)" || echo "FAIL ($n loi, xem drc_klayout_errors.txt)")"
+  [ "$n" != 0 ] && sed 's/^/     /' drc_klayout_errors.txt | head -10 | tee -a "$SUM"
+else
+  stat "1. DRC KLayout" "LOI CHAY (xem drc_klayout.log)"
+fi
+
+# --------------------------------------------------------------- 2. LVS KLayout
+$KLAYOUT -b -r "$TECH/klayout/lvs/sky130.lvs" -rd input="$GDS" -rd top_cell="$TOP" \
+  -rd schematic="$SCH" -rd convert_subckts=true -rd scale=true \
+  -rd report="$OUT/lvs_klayout.lvsdb" -rd target_netlist="$OUT/lvs_klayout_extracted.cir" > lvs_klayout.log 2>&1
+if grep -q "Congratulations! Netlists match" lvs_klayout.log; then
+  stat "2. LVS KLayout" "PASS (Netlists match)"
+elif grep -q "Netlists don't match" lvs_klayout.log; then
+  stat "2. LVS KLayout" "FAIL (mo lvs_klayout.lvsdb bang Tools > Netlist Browser)"
+else
+  stat "2. LVS KLayout" "LOI CHAY (xem lvs_klayout.log)"; grep -m3 ERROR lvs_klayout.log | sed 's/^/     /' | tee -a "$SUM"
+fi
+
+# --------------------------------------------------------------- 3. magic
+PEX_OK=0
+if [ $NOMAGIC = 0 ]; then
+  FLAT="${TOP}_flat"
+  cat > magic_run.tcl <<EOF
+crashbackups stop
+gds read $GDS
+load $TOP
+flatten $FLAT
+load $FLAT
+select top cell
+port makeall
+drc style drc(full)
+drc on
+drc check
+drc catchup
+set f [open magic_drc.txt w]
+puts \$f "TOTAL [drc list count total]"
+foreach {why boxes} [drc listall why] { puts \$f "\$why : [llength \$boxes] vi tri" }
+close \$f
+extract path .
+extract all
+ext2spice lvs
+ext2spice subcircuit top on
+ext2spice -o magic_lvs.spice
+ext2spice lvs
+ext2spice cthresh 0
+ext2spice subcircuit top on
+ext2spice -o pex_c.spice
+extract do resistance
+extract all
+ext2sim labels on
+ext2sim
+extresist tolerance 10
+extresist all
+ext2spice lvs
+ext2spice cthresh 0
+ext2spice extresist on
+ext2spice subcircuit top on
+ext2spice -o pex_rc.spice
+quit -noprompt
+EOF
+  magic -dnull -noconsole -rcfile "$TECH/magic/sky130A.magicrc" magic_run.tcl > magic.log 2>&1
+  if [ -f magic_drc.txt ]; then
+    n=$(awk '/^TOTAL/{print $2}' magic_drc.txt)
+    stat "3a. DRC magic" "$([ "$n" = 0 ] && echo "PASS (0 loi)" || echo "FAIL ($n loi, xem magic_drc.txt)")"
+    [ "$n" != 0 ] && grep -v TOTAL magic_drc.txt | sed 's/^/     /' | head -10 | tee -a "$SUM"
+  else
+    stat "3a. DRC magic" "LOI CHAY (xem magic.log)"
+  fi
+  if [ -s pex_c.spice ] && [ -s pex_rc.spice ]; then
+    PEX_OK=1
+    nc=$(grep -c "^C" pex_c.spice); nr=$(grep -c "^R" pex_rc.spice)
+    ctot=$(awk '/^C/{v=$4; s=v; m=1; if(s~/f$/){m=1e-15} else if(s~/a$/){m=1e-18} else if(s~/p$/){m=1e-12}; sub(/[a-zA-Z]+$/,"",s); t+=s*m} END{printf "%.3f", t*1e15}' pex_c.spice)
+    stat "3b. Trich ky sinh (magic)" "OK: $nc tu (tong ${ctot} fF), $nr tro"
+  else
+    stat "3b. Trich ky sinh (magic)" "LOI (xem magic.log)"
+  fi
+
+# --------------------------------------------------------------- 4. netgen
+  if [ -s magic_lvs.spice ]; then
+    netgen -batch lvs "magic_lvs.spice $FLAT" "$SCH $TOP" \
+      "$TECH/netgen/sky130A_setup.tcl" lvs_netgen.out > lvs_netgen.log 2>&1
+    if grep -qi "property errors" lvs_netgen.out 2>/dev/null; then
+      stat "4. LVS netgen" "FAIL (dung ket noi nhung lech thuoc tinh W/L, xem lvs_netgen.out)"
+    elif grep -q "Circuits match uniquely" lvs_netgen.out 2>/dev/null; then
+      stat "4. LVS netgen" "PASS (Circuits match uniquely)"
+    elif grep -qi "match" lvs_netgen.out 2>/dev/null; then
+      stat "4. LVS netgen" "FAIL ($(grep -iE 'do not match|mismatch' lvs_netgen.out | head -1), xem lvs_netgen.out)"
+    else
+      stat "4. LVS netgen" "LOI CHAY (xem lvs_netgen.log)"
+    fi
+  else
+    stat "4. LVS netgen" "BO QUA (khong co netlist magic)"
+  fi
+else
+  stat "3-4. magic / netgen" "BO QUA (-n)"
+fi
+
+# --------------------------------------------------------------- 5. ngspice
+if [ -n "$TB" ]; then
+  # wrapper: .subckt TOP <chan schematic> goi netlist ky sinh, ghep chan theo ten
+  mk_wrap () {  # $1 = file pex, $2 = file wrapper
+    python3 - "$SCH" "$TOP" "$1" "$2" <<'PY'
+import re, sys
+sch, top, pex, out = sys.argv[1:5]
+def subckts(path):
+    txt = open(path).read().replace("\n+", " ")
+    return {m.group(1): m.group(2).split() for m in re.finditer(r"^\.subckt\s+(\S+)\s*(.*)$", txt, re.M | re.I)}
+sp = subckts(sch); pp = subckts(pex)
+key = {k.lower(): k for k in sp}
+ports = sp[key[top.lower()]]
+pname, pports = list(pp.items())[-1]
+low = {p.lower(): p for p in ports}
+conn, notes = [], []
+for p in pports:
+    if p.lower() in low: conn.append(low[p.lower()])
+    else: conn.append("0"); notes.append(p)
+miss = [p for p in ports if p.lower() not in {q.lower() for q in pports}]
+with open(out, "w") as f:
+    f.write("* wrapper ky sinh: %s -> %s\n.include %s\n" % (pname, top, pex))
+    f.write(".subckt %s %s\nXpex %s %s\n.ends\n" % (top, " ".join(ports), " ".join(conn), pname))
+if notes: print("chan chi co trong layout (noi 0/substrate):", " ".join(notes))
+if miss:  print("CANH BAO chan schematic khong co trong layout:", " ".join(miss))
+PY
+  }
+  run_sim () {  # $1 = ten, $2 = file netlist DUT
+    { echo "* $1 - corner $CORNER"
+      echo ".lib $TECH/combined/sky130.lib.spice $CORNER"
+      echo ".include $2"
+      grep -viE '^\s*\.(lib|include)\b.*(sky130|\.spice)' "$TB" | sed "s/RUNNAME/$1/g"; } > tb_$1.spice
+    ngspice -b tb_$1.spice > sim_$1.log 2>&1
+    grep -E "^[A-Za-z_][A-Za-z0-9_]*[[:space:]]+=[[:space:]]+[-+0-9.eE]+" sim_$1.log \
+      | awk '{print $1, $3}' | awk '!seen[$1]++' > res_$1.txt
+    [ -s res_$1.txt ]
+  }
+  SIMS="pre"
+  run_sim pre "$SCH" && stat "5. Mo phong truoc layout" "OK" || stat "5. Mo phong truoc layout" "LOI (xem sim_pre.log)"
+  if [ $PEX_OK = 1 ]; then
+    for k in c rc; do
+      msg=$(mk_wrap pex_$k.spice dut_post_$k.spice); [ -n "$msg" ] && note "     $msg"
+      run_sim post_$k dut_post_$k.spice && stat "5. Mo phong sau layout ($k)" "OK" || stat "5. Mo phong sau layout ($k)" "LOI (xem sim_post_$k.log)"
+      SIMS="$SIMS post_$k"
+    done
+  fi
+  python3 - $SIMS <<'PY' | tee -a "$SUM"
+import sys
+runs = sys.argv[1:]; data = {}
+for r in runs:
+    try:
+        data[r] = dict(l.split() for l in open("res_%s.txt" % r) if len(l.split()) == 2)
+    except FileNotFoundError:
+        data[r] = {}
+keys = []
+for r in runs:
+    for k in data[r]:
+        if k not in keys: keys.append(k)
+if not keys: sys.exit()
+print("\nKet qua do (%s):" % ", ".join(runs))
+print("%-12s" % "dai luong" + "".join("%14s" % r for r in runs) + ("%12s" % "sau/truoc" if len(runs) > 1 else ""))
+for k in keys:
+    vals = [data[r].get(k) for r in runs]
+    row = "%-12s" % k + "".join("%14s" % ("%.4g" % float(v) if v else "-") for v in vals)
+    if len(runs) > 1 and vals[0] and vals[-1] and float(vals[0]) != 0:
+        row += "%11.1f%%" % ((float(vals[-1]) / float(vals[0]) - 1) * 100)
+    print(row)
+PY
+  # ---- do thi dang song: testbench ghi "write wave_RUNNAME.raw <tin hieu...>"
+  RAWS=""; for r in $SIMS; do [ -s wave_$r.raw ] && RAWS="$RAWS $r"; done
+  if [ -n "$RAWS" ]; then
+    SIGS=$(python3 - wave_$(echo $RAWS | awk '{print $1}').raw <<'PY'
+import sys
+names=[]; f=open(sys.argv[1],'rb'); go=False
+for raw in f:
+    l=raw.decode('latin1').strip()
+    if l.startswith('Variables:'): go=True; continue
+    if l.startswith(('Values:','Binary:')): break
+    if go and l: 
+        p=l.split()
+        if len(p)>=2 and p[1]!='time': names.append(p[1])
+print(" ".join(names))
+PY
+)
+    { echo "* do thi so sanh: $RAWS"; echo ".control"
+      for r in $RAWS; do echo "load wave_$r.raw"; done
+      echo "set hcopydevtype=svg"; echo "set color0=white"; echo "set color1=black"
+      MAP=""; i=1; for r in $RAWS; do MAP="$MAP tran$i=$r"; i=$((i+1)); done
+      ZOOMS=$(grep -iE '^\*[[:space:]]*ZOOM[[:space:]]' "$TB" | awk '{print $3"-"$4}')
+      for v in $SIGS; do
+        n=$(echo "$v" | sed 's/^v(//; s/)$//')
+        tr=""; i=1; for r in $RAWS; do tr="$tr tran$i.$v"; i=$((i+1)); done
+        echo "hardcopy song_$n.svg $tr title '$n:$MAP'"
+        k=1; for z in $ZOOMS; do
+          echo "hardcopy song_${n}_zoom$k.svg $tr xlimit ${z%-*} ${z#*-} title '$n zoom $k:$MAP'"; k=$((k+1))
+        done
+      done
+      echo ".endc"; echo ".end"; } > plot_waves.cir
+    ngspice -b plot_waves.cir > plot_waves.log 2>&1
+    { echo "* xem dang song tuong tac: ngspice xem_song.cir (tran1..: $RAWS)"; echo ".control"
+      for r in $RAWS; do echo "load wave_$r.raw"; done
+      for v in $SIGS; do
+        tr=""; i=1; for r in $RAWS; do tr="$tr tran$i.$v"; i=$((i+1)); done
+        echo "plot $tr title '$v:$( i=1; for r in $RAWS; do printf ' tran%d=%s' $i $r; i=$((i+1)); done )'"
+      done
+      echo ".endc"; } > xem_song.cir
+    note "     Dang song: $(ls song_*.svg 2>/dev/null | tr '\n' ' ')(thu tu duong: $RAWS)"
+    note "     Xem tuong tac: cd $OUT && ngspice xem_song.cir"
+  fi
+else
+  stat "5. Mo phong" "BO QUA (khong co testbench -b)"
+fi
+note "------------------------------------------------------------------"
+note "Thu muc ket qua: $OUT"

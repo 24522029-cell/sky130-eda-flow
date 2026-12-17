@@ -1,0 +1,6 @@
+# Mau cau hinh cho mach moi: chep thanh <TEN>.conf va sua
+GDS=../../ten_mach.gds          # layout (GDS) - top cell phai trung TOP
+TOP=TEN_MACH                    # ten top cell = ten .subckt trong schematic
+SCH=ten_mach/ten_mach.spice     # netlist xschem (Options > LVS netlist)
+TB=ten_mach/tb_ten_mach.spice   # testbench (de trong neu chi DRC/LVS)
+CORNER=tt

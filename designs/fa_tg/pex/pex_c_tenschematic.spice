@@ -1,0 +1,102 @@
+* Netlist ky sinh, ten net doi theo schematic FA_TG_xs
+* a_109_0#=net3, a_1309_0#=net2, a_2509_0#=net6, a_3109_0#=net5, a_3709_0#=net7, a_5509_0#=net4, a_709_0#=net1
+* NGSPICE file created from FA_TG_xs_flat.ext - technology: sky130A
+
+.subckt FA_TG_xs_flat VDD VSS A B Cin Sum Cout
+X0 net1 B VDD VDD sky130_fd_pr__pfet_01v8 ad=0.513 pd=4.17 as=0.513 ps=4.17 w=1.8 l=0.26
+X1 net3 A VSS VSS sky130_fd_pr__nfet_01v8 ad=0.1197 pd=1.41 as=0.1197 ps=1.41 w=0.42 l=0.26
+X2 net3 A VDD VDD sky130_fd_pr__pfet_01v8 ad=0.513 pd=4.17 as=0.513 ps=4.17 w=1.8 l=0.26
+X3 net2 B A VDD sky130_fd_pr__pfet_01v8 ad=0.2394 pd=2.25 as=0.2394 ps=2.25 w=0.84 l=0.26
+X4 net5 Cin VDD VDD sky130_fd_pr__pfet_01v8 ad=0.513 pd=4.17 as=0.513 ps=4.17 w=1.8 l=0.26
+X5 net6 net2 VDD VDD sky130_fd_pr__pfet_01v8 ad=0.513 pd=4.17 as=0.513 ps=4.17 w=1.8 l=0.26
+X6 net2 net1 A VSS sky130_fd_pr__nfet_01v8 ad=0.1197 pd=1.41 as=0.1197 ps=1.41 w=0.42 l=0.26
+X7 net2 net1 net3 VDD sky130_fd_pr__pfet_01v8 ad=0.2394 pd=2.25 as=0.2394 ps=2.25 w=0.84 l=0.26
+X8 net2 B net3 VSS sky130_fd_pr__nfet_01v8 ad=0.1197 pd=1.41 as=0.1197 ps=1.41 w=0.42 l=0.26
+X9 net7 net2 net5 VDD sky130_fd_pr__pfet_01v8 ad=0.2394 pd=2.25 as=0.2394 ps=2.25 w=0.84 l=0.26
+X10 net6 net2 VSS VSS sky130_fd_pr__nfet_01v8 ad=0.1197 pd=1.41 as=0.1197 ps=1.41 w=0.42 l=0.26
+X11 net7 net6 Cin VDD sky130_fd_pr__pfet_01v8 ad=0.2394 pd=2.25 as=0.2394 ps=2.25 w=0.84 l=0.26
+X12 net5 Cin VSS VSS sky130_fd_pr__nfet_01v8 ad=0.1197 pd=1.41 as=0.1197 ps=1.41 w=0.42 l=0.26
+X13 net4 net2 net3 VDD sky130_fd_pr__pfet_01v8 ad=0.2394 pd=2.25 as=0.2394 ps=2.25 w=0.84 l=0.26
+X14 net7 net2 Cin VSS sky130_fd_pr__nfet_01v8 ad=0.1197 pd=1.41 as=0.1197 ps=1.41 w=0.42 l=0.26
+X15 net7 net6 net5 VSS sky130_fd_pr__nfet_01v8 ad=0.1197 pd=1.41 as=0.1197 ps=1.41 w=0.42 l=0.26
+X16 net4 net6 net5 VDD sky130_fd_pr__pfet_01v8 ad=0.2394 pd=2.25 as=0.2394 ps=2.25 w=0.84 l=0.26
+X17 net1 B VSS VSS sky130_fd_pr__nfet_01v8 ad=0.1197 pd=1.41 as=0.1197 ps=1.41 w=0.42 l=0.26
+X18 Sum net7 VDD VDD sky130_fd_pr__pfet_01v8 ad=0.513 pd=4.17 as=0.513 ps=4.17 w=1.8 l=0.26
+X19 Sum net7 VSS VSS sky130_fd_pr__nfet_01v8 ad=0.1197 pd=1.41 as=0.1197 ps=1.41 w=0.42 l=0.26
+X20 net4 net2 net5 VSS sky130_fd_pr__nfet_01v8 ad=0.1197 pd=1.41 as=0.1197 ps=1.41 w=0.42 l=0.26
+X21 net4 net6 net3 VSS sky130_fd_pr__nfet_01v8 ad=0.1197 pd=1.41 as=0.1197 ps=1.41 w=0.42 l=0.26
+X22 Cout net4 VDD VDD sky130_fd_pr__pfet_01v8 ad=0.513 pd=4.17 as=0.513 ps=4.17 w=1.8 l=0.26
+X23 Cout net4 VSS VSS sky130_fd_pr__nfet_01v8 ad=0.1197 pd=1.41 as=0.1197 ps=1.41 w=0.42 l=0.26
+C0 net2 net7 0.05466f
+C1 net2 net4 0.05235f
+C2 net2 net3 1.28234f
+C3 net2 net1 1.03908f
+C4 net2 net6 0.73728f
+C5 net2 net5 1.7206f
+C6 net2 VDD 1.8963f
+C7 net2 A 0.2034f
+C8 net2 B 0.27844f
+C9 net2 Cin 0.02383f
+C10 net2 Sum 0
+C11 net2 Cout 0
+C12 net7 net4 0.02237f
+C13 net7 net3 0.00279f
+C14 net7 net6 0.92933f
+C15 net7 net5 0.22662f
+C16 net7 VDD 0.39535f
+C17 net7 B 0
+C18 net7 Cin 0.42023f
+C19 net7 Sum 0.6528f
+C20 net4 net3 0.20418f
+C21 net4 net6 1.05646f
+C22 net4 net5 0.20344f
+C23 net4 VDD 0.30947f
+C24 net4 Sum 0.00649f
+C25 net4 Cout 0.60103f
+C26 net3 net1 0.96558f
+C27 net3 net6 0.01157f
+C28 net3 net5 1.40299f
+C29 net3 VDD 3.63026f
+C30 net3 A 0.38493f
+C31 net3 B 0.01212f
+C32 net3 Cin 0.00225f
+C33 net3 Sum 0
+C34 net1 net6 0
+C35 net1 net5 0.00321f
+C36 net1 VDD 1.03931f
+C37 net1 A 0.03123f
+C38 net1 B 0.72535f
+C39 net1 Cin 0
+C40 net6 net5 0.07043f
+C41 net6 VDD 0.81899f
+C42 net6 A 0.00265f
+C43 net6 B 0.01612f
+C44 net6 Cin 0.40398f
+C45 net6 Sum 0.14191f
+C46 net6 Cout 0.02628f
+C47 net5 VDD 1.1201f
+C48 net5 Cin 0.38451f
+C49 net5 Sum 0
+C50 VDD A 0.36961f
+C51 VDD B 0.48725f
+C52 VDD Cin 0.36951f
+C53 VDD Sum 0.29804f
+C54 VDD Cout 0.27266f
+C55 A B 0.49025f
+C56 B Cin 0.00741f
+C57 Cin Sum 0.00265f
+C58 Cout VSS 0.3934f
+C59 Sum VSS 0.30383f
+C60 Cin VSS 0.92067f
+C61 B VSS 1.83351f
+C62 A VSS 1.44623f
+C63 VDD VSS 11.1477f
+C64 net5 VSS 0.61656f
+C65 net6 VSS 3.63079f
+C66 net1 VSS 0.90378f
+C67 net3 VSS 0.83453f
+C68 net4 VSS 1.4185f
+C69 net7 VSS 1.27173f
+C70 net2 VSS 3.01069f
+.ends
+

@@ -1,0 +1,13 @@
+# the repo may be edited on Windows: keep LF in everything WSL executes
+* text=auto
+*.sh   text eol=lf
+*.py   text eol=lf
+*.lym  text eol=lf
+*.env  text eol=lf
+*.conf text eol=lf
+*.spice text eol=lf
+Makefile text eol=lf
+flow/*  text eol=lf
+*.gds  binary
+*.png  binary
+*.ps1  text eol=crlf

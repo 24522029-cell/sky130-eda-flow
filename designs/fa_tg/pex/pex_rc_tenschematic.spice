@@ -1,0 +1,243 @@
+* Netlist ky sinh, ten net doi theo schematic FA_TG_xs
+* a_109_0#=net3, a_1309_0#=net2, a_2509_0#=net6, a_3109_0#=net5, a_3709_0#=net7, a_5509_0#=net4, a_709_0#=net1
+* NGSPICE file created from FA_TG_xs_flat.ext - technology: sky130A
+
+.subckt FA_TG_xs_flat VDD VSS A B Cin Sum Cout
+X0 net1.t0 B VDD VDD sky130_fd_pr__pfet_01v8 ad=0.513 pd=4.17 as=0.513 ps=4.17 w=1.8 l=0.26
+X1 net3.t1 A VSS VSS.t0 sky130_fd_pr__nfet_01v8 ad=0.1197 pd=1.41 as=0.1197 ps=1.41 w=0.42 l=0.26
+X2 net3.t0 A VDD VDD sky130_fd_pr__pfet_01v8 ad=0.513 pd=4.17 as=0.513 ps=4.17 w=1.8 l=0.26
+X3 net2.t0 B A VDD sky130_fd_pr__pfet_01v8 ad=0.2394 pd=2.25 as=0.2394 ps=2.25 w=0.84 l=0.26
+X4 net5.t0 Cin VDD VDD sky130_fd_pr__pfet_01v8 ad=0.513 pd=4.17 as=0.513 ps=4.17 w=1.8 l=0.26
+X5 net6.t1 net2.t5 VDD VDD sky130_fd_pr__pfet_01v8 ad=0.513 pd=4.17 as=0.513 ps=4.17 w=1.8 l=0.26
+X6 net2.t2 net1.t2 A VSS.t9 sky130_fd_pr__nfet_01v8 ad=0.1197 pd=1.41 as=0.1197 ps=1.41 w=0.42 l=0.26
+X7 net2.t3 net1.t3 net3.t5 VDD sky130_fd_pr__pfet_01v8 ad=0.2394 pd=2.25 as=0.2394 ps=2.25 w=0.84 l=0.26
+X8 net2.t1 B net3.t2 VSS.t10 sky130_fd_pr__nfet_01v8 ad=0.1197 pd=1.41 as=0.1197 ps=1.41 w=0.42 l=0.26
+X9 net7.t1 net2.t7 net5.t2 VDD sky130_fd_pr__pfet_01v8 ad=0.2394 pd=2.25 as=0.2394 ps=2.25 w=0.84 l=0.26
+X10 net6.t0 net2.t4 VSS.t3 VSS.t4 sky130_fd_pr__nfet_01v8 ad=0.1197 pd=1.41 as=0.1197 ps=1.41 w=0.42 l=0.26
+X11 net7.t2 net6.t2 Cin VDD sky130_fd_pr__pfet_01v8 ad=0.2394 pd=2.25 as=0.2394 ps=2.25 w=0.84 l=0.26
+X12 net5.t1 Cin VSS.t3 VSS.t2 sky130_fd_pr__nfet_01v8 ad=0.1197 pd=1.41 as=0.1197 ps=1.41 w=0.42 l=0.26
+X13 net4.t1 net2.t9 net3.t3 VDD sky130_fd_pr__pfet_01v8 ad=0.2394 pd=2.25 as=0.2394 ps=2.25 w=0.84 l=0.26
+X14 net7.t0 net2.t6 Cin VSS.t11 sky130_fd_pr__nfet_01v8 ad=0.1197 pd=1.41 as=0.1197 ps=1.41 w=0.42 l=0.26
+X15 net7.t3 net6.t3 net5.t4 VSS.t12 sky130_fd_pr__nfet_01v8 ad=0.1197 pd=1.41 as=0.1197 ps=1.41 w=0.42 l=0.26
+X16 net4.t2 net6.t4 net5.t5 VDD sky130_fd_pr__pfet_01v8 ad=0.2394 pd=2.25 as=0.2394 ps=2.25 w=0.84 l=0.26
+X17 net1.t1 B VSS VSS.t1 sky130_fd_pr__nfet_01v8 ad=0.1197 pd=1.41 as=0.1197 ps=1.41 w=0.42 l=0.26
+X18 Sum net7.t5 VDD VDD sky130_fd_pr__pfet_01v8 ad=0.513 pd=4.17 as=0.513 ps=4.17 w=1.8 l=0.26
+X19 Sum net7.t4 VSS.t6 VSS.t5 sky130_fd_pr__nfet_01v8 ad=0.1197 pd=1.41 as=0.1197 ps=1.41 w=0.42 l=0.26
+X20 net4.t0 net2.t8 net5.t3 VSS.t13 sky130_fd_pr__nfet_01v8 ad=0.1197 pd=1.41 as=0.1197 ps=1.41 w=0.42 l=0.26
+X21 net4.t3 net6.t5 net3.t4 VSS.t14 sky130_fd_pr__nfet_01v8 ad=0.1197 pd=1.41 as=0.1197 ps=1.41 w=0.42 l=0.26
+X22 Cout net4.t5 VDD VDD sky130_fd_pr__pfet_01v8 ad=0.513 pd=4.17 as=0.513 ps=4.17 w=1.8 l=0.26
+X23 Cout net4.t4 VSS.t8 VSS.t7 sky130_fd_pr__nfet_01v8 ad=0.1197 pd=1.41 as=0.1197 ps=1.41 w=0.42 l=0.26
+R0 net1.n0 net1.t2 399.193
+R1 net1.n0 net1.t3 373.462
+R2 net1.n0 net1.t1 256.361
+R3 net1.n0 net1.t0 146.405
+R4 net1.t1 net1.t0 4485.18
+R5 net4.n0 net4.t5 464.2
+R6 net4.t5 net4.t4 350.377
+R7 net4.t2 net4.n0 374.339
+R8 net4.t2 net4.t0 12766.3
+R9 net4.n0 net4.t0 245.679
+R10 net4.t1 net4.n0 371.382
+R11 net4.t1 net4.t3 15270.1
+R12 net4.n0 net4.t3 243.738
+R13 net7.n0 net7.t5 464.471
+R14 net7.t5 net7.t4 350.377
+R15 net7.t2 net7.n0 375.024
+R16 net7.t2 net7.t0 12303
+R17 net7.n0 net7.t0 246.13
+R18 net7.t1 net7.n0 372.067
+R19 net7.t1 net7.t3 14601.9
+R20 net7.n0 net7.t3 244.189
+R21 net5.n0 net5.t1 258.022
+R22 net5.n0 net5.t0 147.352
+R23 net5.t1 net5.t0 4185.28
+R24 net5.n0 net5.t3 249.471
+R25 net5.n0 net5.t5 378.063
+R26 net5.t3 net5.t5 10240.7
+R27 net5.n0 net5.t4 245.582
+R28 net5.n0 net5.t2 372.168
+R29 net5.t4 net5.t2 13811.1
+R30 net6.n0 net6.t3 397.003
+R31 net6.n1 net6.t0 234.3
+R32 net6.t1 net6.n1 135.398
+R33 net6.t5 net6.n0 402.839
+R34 net6.t5 net6.t4 69195.7
+R35 net6.n0 net6.t4 377.271
+R36 net6.n0 net6.n1 9.32883
+R37 net6.n0 net6.t2 437.418
+R38 net6.n1 net6.t2 2589.82
+R39 net2.t0 net2.t2 356.284
+R40 net2.n1 net2.t5 461.195
+R41 net2.n0 net2.t7 372.733
+R42 net2.t5 net2.t4 350.377
+R43 net2.t2 net2.n2 7.87618
+R44 net2.n2 net2.n1 1.35792
+R45 net2.t9 net2.n0 378.603
+R46 net2.t9 net2.t8 60119.5
+R47 net2.n0 net2.t8 404.671
+R48 net2.n0 net2.n1 3.52242
+R49 net2.n0 net2.t6 559.26
+R50 net2.n1 net2.t6 1406.89
+R51 net2.n2 net2.t1 246.032
+R52 net2.n2 net2.t3 372.851
+R53 net2.t1 net2.t3 13267.3
+R54 net3.n0 net3.t1 260.498
+R55 net3.n0 net3.t0 148.767
+R56 net3.t1 net3.t0 3811.22
+R57 net3.n0 net3.t4 258.747
+R58 net3.n0 net3.t3 392.118
+R59 net3.t4 net3.t3 6461.22
+R60 net3.n0 net3.t2 245.13
+R61 net3.n0 net3.t5 371.485
+R62 net3.t2 net3.t5 14403.7
+R63 VSS.t14 VSS.t7 2495.7
+R64 VSS VSS.t0 1663.47
+R65 VSS.t7 VSS.t8 1184.35
+R66 VSS.t6 VSS.t8 2.34425
+R67 VSS.t3 VSS.t6 2.34425
+R68 VSS VSS.n0 2.34425
+R69 VSS.t3 VSS.n0 1.563
+R70 VSS.t14 VSS.t13 5766.65
+R71 VSS.t14 VSS.t8 2736.59
+R72 VSS.t13 VSS.t8 6487.88
+R73 VSS.t13 VSS.t5 5766.65
+R74 VSS.t13 VSS.t6 2736.59
+R75 VSS.t5 VSS.t6 1924.74
+R76 VSS.t5 VSS.t12 5766.65
+R77 VSS.t12 VSS.t6 1924.74
+R78 VSS.t12 VSS.t11 5766.65
+R79 VSS.t11 VSS.t6 6487.88
+R80 VSS.t11 VSS.t2 5766.65
+R81 VSS.t11 VSS.t3 2736.59
+R82 VSS.t2 VSS.t3 1924.74
+R83 VSS.t2 VSS.t4 5766.65
+R84 VSS.t4 VSS.t3 1924.74
+R85 VSS.t4 VSS.t10 5766.65
+R86 VSS.t10 VSS.t3 6487.88
+R87 VSS.t10 VSS.t9 5766.65
+R88 VSS.t10 VSS.n0 2736.59
+R89 VSS.t9 VSS.n0 1924.74
+R90 VSS.t9 VSS.t1 5766.65
+R91 VSS.t1 VSS.n0 6487.88
+R92 VSS.t1 VSS.t0 5766.65
+R93 VSS.t1 VSS 2736.59
+C0 net1.n0 net5.n0 0.00321f
+C1 net1.n0 net6.n0 0
+C2 net1.n0 net2.n0 1.03908f
+C3 net1.n0 net3.n0 0.96558f
+C4 net1.n0 VDD 1.03931f
+C5 net1.n0 A 0.03123f
+C6 net1.n0 B 0.72535f
+C7 net1.n0 Cin 0
+C8 net4.n0 net7.n0 0.02237f
+C9 net4.n0 net5.n0 0.20344f
+C10 net4.n0 net6.n0 1.05646f
+C11 net4.n0 net2.n0 0.05235f
+C12 net4.n0 net3.n0 0.20418f
+C13 net4.n0 VDD 0.30947f
+C14 net4.n0 Sum 0.00649f
+C15 net4.n0 Cout 0.60103f
+C16 net7.n0 net5.n0 0.22662f
+C17 net7.n0 net6.n0 0.92933f
+C18 net7.n0 net2.n0 0.05466f
+C19 net7.n0 net3.n0 0.00279f
+C20 net7.n0 VDD 0.39535f
+C21 net7.n0 B 0
+C22 net7.n0 Cin 0.42023f
+C23 net7.n0 Sum 0.6528f
+C24 net5.n0 net6.n0 0.07043f
+C25 net5.n0 net2.n0 1.7206f
+C26 net5.n0 net3.n0 1.40299f
+C27 net5.n0 VDD 1.1201f
+C28 net5.n0 Cin 0.38451f
+C29 net5.n0 Sum 0
+C30 net6.n0 net2.n0 0.73728f
+C31 net6.n0 net3.n0 0.01157f
+C32 net6.n0 VDD 0.81899f
+C33 net6.n0 A 0.00265f
+C34 net6.n0 B 0.01612f
+C35 net6.n0 Cin 0.40398f
+C36 net6.n0 Sum 0.14191f
+C37 net6.n0 Cout 0.02628f
+C38 net2.n0 net3.n0 1.28234f
+C39 net2.n0 VDD 1.8963f
+C40 net2.n0 A 0.2034f
+C41 net2.n0 B 0.27844f
+C42 net2.n0 Cin 0.02383f
+C43 net2.n0 Sum 0
+C44 net2.n0 Cout 0
+C45 net3.n0 VDD 3.63026f
+C46 net3.n0 A 0.38493f
+C47 net3.n0 B 0.01212f
+C48 net3.n0 Cin 0.00225f
+C49 net3.n0 Sum 0
+C50 VDD A 0.36961f
+C51 VDD B 0.48725f
+C52 VDD Cin 0.36951f
+C53 VDD Sum 0.29804f
+C54 VDD Cout 0.27266f
+C55 A B 0.49025f
+C56 B Cin 0.00741f
+C57 Cin Sum 0.00265f
+C58 Cout VSS 0.39425f
+C59 Sum VSS 0.30482f
+C60 Cin VSS 0.92174f
+C61 B VSS 1.83351f
+C62 A VSS 1.4473f
+C63 VDD VSS 11.1477f
+C64 net3.t4 VSS 0.01606f
+C65 net3.t3 VSS 0.01831f
+C66 net3.t2 VSS 0.00766f
+C67 net3.t5 VSS 0.01277f
+C68 net3.n0 VSS 0.73981f
+C69 net3.t1 VSS 0.0099f
+C70 net3.t0 VSS 0.03314f
+C71 net2.t2 VSS 0.22838f
+C72 net2.t9 VSS 0.07281f
+C73 net2.t8 VSS 0.07463f
+C74 net2.t7 VSS 0.0677f
+C75 net2.n0 VSS 1.34569f
+C76 net2.t6 VSS 0.07122f
+C77 net2.t4 VSS 0.0471f
+C78 net2.t5 VSS 0.08844f
+C79 net2.n1 VSS 0.48676f
+C80 net2.t1 VSS 0.02039f
+C81 net2.t3 VSS 0.03298f
+C82 net2.n2 VSS 0.44702f
+C83 net2.t0 VSS 0.02953f
+C84 net6.t5 VSS 0.12972f
+C85 net6.t4 VSS 0.12945f
+C86 net6.t3 VSS 0.12294f
+C87 net6.n0 VSS 2.36982f
+C88 net6.t2 VSS 0.12635f
+C89 net6.t0 VSS 0.02725f
+C90 net6.n1 VSS 0.60391f
+C91 net6.t1 VSS 0.12234f
+C92 net5.t3 VSS 0.01057f
+C93 net5.t5 VSS 0.01589f
+C94 net5.t4 VSS 0.00908f
+C95 net5.t2 VSS 0.01491f
+C96 net5.n0 VSS 0.52167f
+C97 net5.t1 VSS 0.01065f
+C98 net5.t0 VSS 0.03691f
+C99 net7.t4 VSS 0.05108f
+C100 net7.t5 VSS 0.09905f
+C101 net7.t2 VSS 0.03603f
+C102 net7.t0 VSS 0.02221f
+C103 net7.n0 VSS 1.00934f
+C104 net7.t3 VSS 0.02085f
+C105 net7.t1 VSS 0.03514f
+C106 net4.t4 VSS 0.05943f
+C107 net4.t5 VSS 0.11481f
+C108 net4.t2 VSS 0.04146f
+C109 net4.t0 VSS 0.02515f
+C110 net4.n0 VSS 1.11548f
+C111 net4.t3 VSS 0.02365f
+C112 net4.t1 VSS 0.04048f
+C113 net1.t3 VSS 0.05382f
+C114 net1.t2 VSS 0.05549f
+C115 net1.n0 VSS 0.71519f
+C116 net1.t1 VSS 0.01766f
+C117 net1.t0 VSS 0.06259f
+.ends
+

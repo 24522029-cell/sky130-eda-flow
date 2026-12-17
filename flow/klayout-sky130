@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+# KLayout launcher for the conda-forge build.  klayout-sky130 [--check] [klayout args...]
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+source "$HERE/../env/sky130.env"
+ENVP="$EDA_ROOT/conda-klayout"
+[ -x "$ENVP/bin/klayout" ] || { echo "run: bash install/install_eda.sh --only klayout_conda"; exit 1; }
+unset PYTHONPATH PYTHONHOME                      # do not leak system python 3.14 paths
+export PATH="$ENVP/bin:$PATH" QT_QPA_PLATFORM="${QT_QPA_PLATFORM:-xcb}"
+if [ "${1:-}" = "--check" ]; then
+  exec "$ENVP/bin/klayout" -b -r "$HERE/../tests/klayout_pcell_smoke.py" -rd out="$EDA_ROOT/smoke_conda"
+fi
+exec "$ENVP/bin/klayout" "$@"
