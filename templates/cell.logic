@@ -1,0 +1,2 @@
+# Truth table of @CELL@: replace the - in the output columns by 0 or 1.
+# Leave - where the output needs no check. Delete rows with illegal input combinations.

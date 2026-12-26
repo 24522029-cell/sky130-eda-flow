@@ -9,7 +9,7 @@ mkdir -p "$HOME/.xschem"
 x="$PDK_ROOT/sky130A/libs.tech/xschem/xschemrc"; rc="$HOME/.xschem/xschemrc"
 if [ -f "$x" ] && { [ ! -f "$rc" ] || cmp -s "$x" "$rc"; }; then
   printf 'source {%s}\nset netlist_type spice\n' "$x" > "$rc"
-  # cells in designs/ can be placed as instances: inv/INV.sym, ...
+  # cells in designs/ can be placed as instances: <CELL>/<CELL>.sym
   echo 'if {[info exists env(FLOW_ROOT)]} { append XSCHEM_LIBRARY_PATH :$env(FLOW_ROOT)/designs }' >> "$rc"; log "xschemrc -> $x"
 fi
 s="$PDK_ROOT/sky130A/libs.tech/ngspice/spinit";  [ -f "$s" ] && [ ! -f "$HOME/.spiceinit" ]        && { cp "$s" "$HOME/.spiceinit"; log ".spiceinit copied"; }

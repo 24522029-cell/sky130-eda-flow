@@ -1,6 +1,0 @@
-# Mau cau hinh: chep thanh designs/<cell>/<CELL>.conf va sua. Duong dan tinh tu thu muc chua file .conf
-GDS=cell.gds                    # layout; top cell phai trung TOP
-TOP=CELL                        # ten top cell = ten .subckt trong schematic
-SCH=cell.spice                  # netlist LVS (lenh: netlist CELL.sch cell.spice)
-TB=tb_cell.spice                # testbench (de trong neu chi DRC/LVS)
-CORNER=tt

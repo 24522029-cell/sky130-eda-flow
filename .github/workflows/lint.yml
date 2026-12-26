@@ -11,7 +11,7 @@ jobs:
           shellcheck -x -S warning install/*.sh tools/*.sh tests/*.sh flow/check_cell flow/check_all flow/klayout-sky130 || true
           bash -n install/*.sh tools/*.sh tests/*.sh flow/check_cell flow/check_all
       - name: python syntax
-        run: python3 -m py_compile tests/*.py tools/*.py klayout/src/*.py designs/fa_tg/*.py
+        run: python3 -m py_compile tests/*.py tools/*.py klayout/src/*.py flow/lib/*.py
       - name: PCell geometry checks (pip klayout, no PDK needed)
         run: |
           python3 -m pip install "klayout>=0.30,<0.31"

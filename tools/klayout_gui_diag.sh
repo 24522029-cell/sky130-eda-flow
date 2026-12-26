@@ -19,7 +19,7 @@ info)
   dpkg -l 2>/dev/null | grep -iE "^ii +(klayout|libqt[56]core|qt[56]-qpa|qt[56]-wayland|libqt[56]waylandclient)" | awk '{print $2, $3}'
   echo "### gl"; (command -v glxinfo >/dev/null && glxinfo -B 2>&1 | head -12) || echo "glxinfo not installed (sudo apt install mesa-utils)"
   echo "### user config"; ls -la ~/.klayout 2>&1 | head; ls -la ~/.klayout/klayoutrc 2>&1
-  f="${1:-}"; [ -z "$f" ] && f="$(find "$HOME" /mnt/c/Users -maxdepth 6 -name 'fa_tg*.gds' 2>/dev/null | head -5)"
+  f="${1:-}"; [ -z "$f" ] && f="$(find "$FLOW_ROOT/designs" -maxdepth 3 -name '*.gds' 2>/dev/null | head -5)"
   echo "### gds content: $f"
   for g in $f; do
     t="$(mktemp /tmp/gdsinfo_XXXX.py)"

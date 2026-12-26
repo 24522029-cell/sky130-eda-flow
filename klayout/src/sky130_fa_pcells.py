@@ -1,12 +1,12 @@
-# SKY130_FA: thu vien PCell nfet_01v8 / pfet_01v8 cho SKY130, viet thuan bang pya
-# (khong can gdsfactory / numpy) -> chay duoc tren KLayout ban Windows.
+# SKY130_FA: nfet / pfet PCell library for SKY130, written in pure pya
+# (no gdsfactory / numpy needed), so it also runs in KLayout for Windows.
 #
-# Quy uoc hinh hoc:
-#   - Diff nam ngang, gate (poly) dung doc. Goc toa do = goc duoi-trai cua diff.
-#   - Contact S/D: licon + li1 tren moi vung S/D (tuy chon them mcon + met1).
-#   - Gate contact: thanh poly noi tat ca finger + licon + npc + li1 (tren / duoi / khong).
-#   - Bulk tap tuy chon (trai / phai / hai ben), cach diff 0.27 um.
-# Moi toa do tinh bang nm (dbu = 0.001 um) va nam tren luoi 5 nm.
+# Geometry conventions:
+#   - Diff is horizontal, gates (poly) are vertical. Origin = lower-left corner of the diff.
+#   - S/D contacts: licon + li1 on every S/D region (optionally mcon + met1).
+#   - Gate contact: poly bar joining all fingers + licon + npc + li1 (top / bottom / none).
+#   - Optional bulk tap (left / right / both), 0.27 um from the diff.
+# All coordinates are in nm (dbu = 0.001 um) on the 5 nm grid.
 
 import pya
 
@@ -20,28 +20,28 @@ LAYERS = {
 }
 
 GRID = 5
-# Luat thiet ke (nm)
-CO = 170            # licon / mcon kich thuoc
+# Design rules (nm)
+CO = 170            # licon / mcon size
 CO_SP = 170         # licon spacing
-DIFF_ENC_CO = 40    # diff bao licon (huong song song gate)
-DIFF_ENC_CO_E = 60  # diff bao licon (huong vuong goc gate, licon.5c)
-CO_GATE = 55        # licon tren diff cach gate
-ENDCAP = 130        # poly vuot diff (poly.8)
-BAR_GAP = 140       # thanh poly cach diff (>= 0.075 poly.4)
-POLY_ENC_CO = 50    # poly bao licon
-POLY_ENC_CO_E = 80  # poly bao licon 2 canh doi dien
-CO_POLY_DIFF = 235  # licon tren poly cach diff (>= 0.235 voi pdiff: licon.9 + psdm.5a)
-NPC_ENC = 100       # npc bao licon tren poly
-LI_ENC_E = 85       # li bao licon 2 canh doi dien (>= 0.08 li.5)
+DIFF_ENC_CO = 40    # diff enclosure of licon (parallel to the gate)
+DIFF_ENC_CO_E = 60  # diff enclosure of licon (across the gate, licon.5c)
+CO_GATE = 55        # licon on diff to gate
+ENDCAP = 130        # poly extension past diff (poly.8)
+BAR_GAP = 140       # poly bar to diff (>= 0.075 poly.4)
+POLY_ENC_CO = 50    # poly enclosure of licon
+POLY_ENC_CO_E = 80  # poly enclosure of licon, two opposite edges
+CO_POLY_DIFF = 235  # licon on poly to diff (>= 0.235 for pdiff: licon.9 + psdm.5a)
+NPC_ENC = 100       # npc enclosure of licon on poly
+LI_ENC_E = 85       # li enclosure of licon, two opposite edges (>= 0.08 li.5)
 MCON_SP = 190       # mcon spacing (ct.2)
-M1_ENC = 30         # met1 bao mcon
-M1_ENC_E = 60       # met1 bao mcon 2 canh doi dien (m1.5)
-M1_MIN_LEN = 370    # dam bao dien tich met1 >= 0.083 um2 voi be rong 0.23
-SDM_ENC = 125       # nsdm/psdm bao diff/tap
-NWELL_ENC = 180     # nwell bao pdiff / ntap
+M1_ENC = 30         # met1 enclosure of mcon
+M1_ENC_E = 60       # met1 enclosure of mcon, two opposite edges (m1.5)
+M1_MIN_LEN = 370    # keeps the met1 area >= 0.083 um2 at 0.23 width
+SDM_ENC = 125       # nsdm/psdm enclosure of diff/tap
+NWELL_ENC = 180     # nwell enclosure of pdiff / ntap
 NWELL_MIN_W = 840   # nwell.1
-TAP_GAP = 270       # tap cach diff (difftap.3)
-TAP_ENC_CO = 120    # tap bao licon (licon.7)
+TAP_GAP = 270       # tap to diff (difftap.3)
+TAP_ENC_CO = 120    # tap enclosure of licon (licon.7)
 
 
 def _snap(v):
@@ -53,7 +53,7 @@ def _um2nm(v):
 
 
 def _co_array(y0, y1, size, space):
-    """Tra ve list toa do bat dau cua mang contact can giua trong [y0, y1]."""
+    """Start coordinates of a contact array centred in [y0, y1]."""
     span = y1 - y0
     n = max(1, (span + space) // (size + space))
     total = n * size + (n - 1) * space
@@ -73,17 +73,17 @@ class _Fet(pya.PCellDeclarationHelper):
         super(_Fet, self).__init__()
         self.param("w", self.TypeDouble, "Width W (um)", default=0.42)
         self.param("l", self.TypeDouble, "Length L (um)", default=0.15)
-        self.param("nf", self.TypeInt, "So finger (nf)", default=1)
+        self.param("nf", self.TypeInt, "Number of fingers (nf)", default=1)
         p = self.param("gate", self.TypeInt, "Gate contact", default=1)
-        p.add_choice("Khong", 0)
-        p.add_choice("Tren", 1)
-        p.add_choice("Duoi", 2)
-        self.param("sd_met1", self.TypeBoolean, "Them mcon + met1 tren S/D", default=False)
+        p.add_choice("None", 0)
+        p.add_choice("Top", 1)
+        p.add_choice("Bottom", 2)
+        self.param("sd_met1", self.TypeBoolean, "Add mcon + met1 on S/D", default=False)
         t = self.param("tap", self.TypeInt, "Bulk tap", default=0)
-        t.add_choice("Khong", 0)
-        t.add_choice("Trai", 1)
-        t.add_choice("Phai", 2)
-        t.add_choice("Hai ben", 3)
+        t.add_choice("None", 0)
+        t.add_choice("Left", 1)
+        t.add_choice("Right", 2)
+        t.add_choice("Both", 3)
 
     def display_text_impl(self):
         return "%s W=%.3g L=%.3g nf=%d" % (self.MODEL, self.w, self.l, self.nf)
@@ -192,7 +192,7 @@ class _Fet(pya.PCellDeclarationHelper):
             box("tap", tx, 0, tx + tap_w, w)
             contact_column(tx + TAP_ENC_CO, co_y)
 
-        # ---- implant: S/D theo loai, tap loai nguoc; gap diff-tap chia doi ----
+        # ---- implant: S/D by device type, tap opposite; the diff-tap gap is split in half ----
         half = TAP_GAP // 2  # 135 >= 125
         sd_imp = "psdm" if self.IS_P else "nsdm"
         tap_imp = "nsdm" if self.IS_P else "psdm"
@@ -205,7 +205,7 @@ class _Fet(pya.PCellDeclarationHelper):
             else:
                 box(tap_imp, dx1 + half, -SDM_ENC, tx + tap_w + SDM_ENC, w + SDM_ENC)
 
-        # ---- nwell cho pfet ----
+        # ---- nwell for pfet ----
         if self.IS_P:
             _ne = self.NWELL_ENC_HV or NWELL_ENC
             nx0 = (min(taps) if taps and min(taps) < 0 else 0) - _ne
@@ -219,7 +219,7 @@ class _Fet(pya.PCellDeclarationHelper):
 
         self._markers(box, sc)
 
-        # ---- gate contact phia duoi: lat doi xung qua truc giua diff ----
+        # ---- bottom gate contact: mirrored about the diff centre line ----
         if gate_mode == 2:
             t = pya.Trans(pya.Trans.M0, 0, int(round(w * sc)))
             for li in ly.layer_indexes():
@@ -272,11 +272,11 @@ class pfet_g5v0d10v5(_Fet):
 
 
 # ---------------------------------------------------------------------------
-# Via PCell: dung cho tinh nang dat via tu dong cua KLayout (>= 0.30.4, phim "O")
-# Moi kich thuoc tinh bang um, hinh dat doi xung quanh goc (0,0).
+# Via PCell: for the automatic via tool of KLayout (>= 0.30.4, key "O")
+# All sizes in um, shapes centred on (0,0).
 # ---------------------------------------------------------------------------
-# name: (mo ta, bottom, cut, top, cut, cut spacing, enc bottom, enc top,
-#        min bottom, min top, lop phu them (npc) + enc)
+# name: (description, bottom, cut, top, cut, cut spacing, enc bottom, enc top,
+#        min bottom, min top, extra layer (npc) + enc)
 VIA_DEFS = [
     ("PCON", "poly-licon-li1 (contact gate)", (66, 20), (66, 44), (67, 20),
      0.17, 0.17, 0.08, 0.08, 0.33, 0.33, ((95, 20), 0.10)),
@@ -288,7 +288,7 @@ VIA_DEFS = [
 
 
 def _gsnap_up(v, g=0.01):
-    # lam tron len boi so cua g (dam bao nua kich thuoc nam tren luoi 5 nm)
+    # round up to a multiple of g (keeps half sizes on the 5 nm grid)
     import math
     return math.ceil(v / g - 1e-9) * g
 
@@ -302,8 +302,8 @@ class sky130_via(pya.PCellDeclarationHelper):
         self.param("h_bottom", self.TypeDouble, "Bottom height", default=0.0)
         self.param("w_top", self.TypeDouble, "Top width", default=0.0)
         self.param("h_top", self.TypeDouble, "Top height", default=0.0)
-        self.param("nx", self.TypeInt, "nx (0 = tu dong)", default=0)
-        self.param("ny", self.TypeInt, "ny (0 = tu dong)", default=0)
+        self.param("nx", self.TypeInt, "nx (0 = auto)", default=0)
+        self.param("ny", self.TypeInt, "ny (0 = auto)", default=0)
         self._defs = {}
         self._types = []
         for d in VIA_DEFS:
@@ -379,7 +379,7 @@ class sky130_via(pya.PCellDeclarationHelper):
 
 class SKY130_FA_Lib(pya.Library):
     def __init__(self):
-        self.description = "SKY130 nfet/pfet 1.8V (+lvt/hvt/5V variants) + via (pure pya, khong can gdsfactory)"
+        self.description = "SKY130 nfet/pfet 1.8V (+lvt/hvt/5V variants) + via (pure pya, no gdsfactory needed)"
         self.layout().register_pcell("nfet_01v8", nfet_01v8())
         self.layout().register_pcell("pfet_01v8", pfet_01v8())
         for _n, _c in (("nfet_01v8_lvt", nfet_01v8_lvt), ("pfet_01v8_lvt", pfet_01v8_lvt), ("pfet_01v8_hvt", pfet_01v8_hvt),

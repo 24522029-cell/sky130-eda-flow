@@ -1,0 +1,208 @@
+#!/usr/bin/env python3
+"""Interactive front end: asks for the simulation parameters, runs, draws the charts, writes the log.
+
+  sim CELL.conf                 choose a simulation, then answer the questions (Enter keeps the value in brackets)
+  sim CELL.conf ratio           go straight to one simulation: logic, tran, dc, ratio, pvt
+  sim CELL.conf ratio -y        run with the saved parameters, no questions
+  sim CELL.conf ratio --show    print the saved parameters and the equivalent command, do not run
+
+Parameters are saved in CELL.sim next to CELL.conf. You can also edit that file by hand.
+"""
+import argparse, configparser, os, re, shlex, subprocess, sys
+HERE = os.path.dirname(os.path.realpath(__file__))
+sys.path.insert(0, os.path.join(HERE, "lib"))
+import simlib as S
+
+KINDS = [("logic", "Logic check against the truth table"), ("tran", "Transient: your own input waveforms"),
+         ("dc", "DC transfer curve, switching threshold, noise margins"), ("ratio", "Wp/Wn sweep: DC, rise/fall time, delay"),
+         ("pvt", "Delay and power over PVT corners (your testbench)")]
+
+
+def number(lo=None, hi=None):
+    def f(x):
+        v = float(x)
+        if (lo is not None and v < lo) or (hi is not None and v > hi):
+            raise ValueError("must be between %s and %s" % ("-inf" if lo is None else "%g" % lo, "inf" if hi is None else "%g" % hi))
+        return x
+    return f
+
+
+def numlist(lo, hi):
+    def f(x):
+        for w in x.replace(" ", "").split(","):
+            p = [float(k) for k in w.split(":")]
+            if len(p) not in (1, 3) or (len(p) == 3 and (p[2] <= 0 or p[1] < p[0])):
+                raise ValueError("use 1,2,3 or start:stop:step")
+            if min(p[:2]) < lo or max(p[:2]) > hi:
+                raise ValueError("values must be between %g and %g" % (lo, hi))
+        return x.replace(" ", "")
+    return f
+
+
+def corners(x):
+    c = list(S.CORNERS) if x.lower() == "all" else x.lower().replace(" ", "").split(",")
+    if not c or set(c) - set(S.CORNERS):
+        raise ValueError("choose from tt,ss,ff,sf,fs or all")
+    return ",".join(c)
+
+
+def one_of(opts):
+    def f(x):
+        m = [o for o in opts if o.lower() == x.lower()]
+        if not m:
+            raise ValueError("choose from: " + ", ".join(opts))
+        return m[0]
+    return f
+
+
+def spice(x):
+    if not re.fullmatch(r"[-+]?[0-9.]+(e[-+]?[0-9]+)?[a-z]*", x, re.I):
+        raise ValueError("use a SPICE number, e.g. 10f, 100p, 5n")
+    return x
+
+
+def side_set(ins):
+    def f(x):
+        if x.lower() == "auto":
+            return "auto"
+        for k in S.parse_set(x):
+            if k not in [i.lower() for i in ins]:
+                raise ValueError("inputs are: " + " ".join(ins))
+        return x.replace(" ", "")
+    return f
+
+
+def questions(kind, conf):
+    """[(key, option, question, default, check)]"""
+    ins, outs, _ = S.read_table(conf.get("LOGIC"), need_out=False)
+    pvt = [("corner", "-c", "Process corners (tt,ss,ff,sf,fs or all)", "all" if kind == "pvt" else "tt", corners),
+           ("vdd", "-v", "Supply voltage VDD [V], list or start:stop:step", "1.62,1.8,1.98" if kind == "pvt" else "1.8", numlist(0.3, 5.5)),
+           ("temp", "-t", "Temperature [C], list or start:stop:step", "-40,27,125" if kind == "pvt" else "27", numlist(-60, 200))]
+    view = [("view", "--view", "Netlist: pre (schematic), c or rc (post-layout, run check_cell first)", "pre", one_of(["pre", "c", "rc"]))]
+    io = [("in", "--in", "Input pin to drive (%s)" % " ".join(ins), ins[0], one_of(ins)), ("out", "--out", "Output pin to measure (%s)" % " ".join(outs), outs[0], one_of(outs))]
+    if len(ins) > 1:
+        io.append(("set", "--set", "Level of the other inputs, e.g. %s=1 (auto = from the truth table)" % ins[1], "auto", side_set(ins)))
+    if kind == "logic":
+        return [("period", "--period", "Time per truth-table row [ns]", "10", number(0.01, 1e6)), ("slew", "--slew", "Input edge time [ps]", "100", number(0.1, 1e6)),
+                ("load", "--load", "Load on each output [fF]", "10", number(0, 1e6))] + pvt + view
+    if kind == "tran":
+        q = [("wave_" + x, None, "Waveform of input %s: bits like 0110, or clk<period in ns> like clk10" % x,
+              "".join(str(k >> (len(ins) - 1 - j) & 1) for k in list(range(min(2 ** len(ins), 64))) + [0]),
+              lambda s: s if re.fullmatch(r"[01]+|clk[0-9.]+", s, re.I) else (_ for _ in ()).throw(ValueError("use only 0 and 1, or clk10"))) for j, x in enumerate(ins)]
+        return q + [("bit", "--bit", "Bit duration [ns]", "5", number(0.01, 1e6)), ("slew", "--slew", "Input edge time [ps]", "100", number(0.1, 1e6)),
+                    ("load", "--load", "Load on each output [fF]", "10", number(0, 1e6)),
+                    ("stop", "--stop", "Simulation time [ns] (auto = fit the waveforms)", "auto", lambda s: s if s == "auto" else number(0.01, 1e6)(s)),
+                    ("step", "--step", "Time step [ps]", "5", number(0.01, 1e4))] + pvt + view
+    if kind == "dc":
+        return io + [("step", "--step", "Input sweep step [mV]", "5", number(0.1, 50))] + pvt + view
+    if kind == "ratio":
+        return io + [("ratio", "-r", "Wp/Wn ratios, list or start:stop:step", "1:4:0.5", numlist(0.05, 100)),
+                     ("load", None, "Load: fo4 = four copies of the cell, or a capacitance in fF like 10", "fo4",
+                      lambda s: s.lower() if re.fullmatch(r"fo[1-9][0-9]?", s, re.I) else number(0, 1e6)(s)),
+                     ("slew", "--slew", "Input edge time [ps]", "100", number(0.1, 1e6)), ("half", "--half", "Half period [ns]", "5", number(0.05, 1e6)),
+                     ("corner", "-c", "Process corner (tt, ss, ff, sf, fs)", "tt", one_of(S.CORNERS)),
+                     ("vdd", "-v", "Supply voltage VDD [V]", "1.8", number(0.3, 5.5)), ("temp", "-t", "Temperature [C]", "27", number(-60, 200))]
+    tb = conf.get("TB")
+    if not tb or not os.path.isfile(tb):
+        S.die("testbench not found (TB= in the .conf file)")
+    names = {"CLOAD": "Output load CLOAD", "TSLEW": "Input edge time TSLEW", "THALF": "Half period THALF"}
+    q = [("param_" + m.group(1), None, names.get(m.group(1).upper(), "Testbench parameter " + m.group(1)) + ", e.g. " + m.group(2), m.group(2), spice)
+         for m in re.finditer(r"^\s*\.param\s+(\w+)\s*=\s*([^\s{}']+)\s*$", open(tb, encoding="utf-8").read(), re.M | re.I) if m.group(1).upper() != "SUP"]
+    return q + pvt + view
+
+
+def command(kind, conf_path, qs, val):
+    cmd = ["sim_" + kind, conf_path]
+    if kind == "tran":
+        cmd += ["--wave", ",".join("%s=%s" % (k[5:], val[k]) for k, *_ in qs if k.startswith("wave_"))]
+    par = [(k[6:], val[k]) for k, *_ in qs if k.startswith("param_")]
+    if par:
+        cmd += ["-p", ",".join("%s=%s" % x for x in par)]
+    if kind == "ratio":
+        cmd += ["--fo", val["load"][2:]] if val["load"].startswith("fo") else ["--load", val["load"]]
+    for k, opt, *_ in qs:
+        if opt and val[k] != "auto":
+            cmd.append("%s=%s" % (opt, val[k]))
+    return cmd
+
+
+def valid(q, x):
+    try:
+        return q[4](x.strip()), None
+    except SystemExit as e:
+        return None, str(e)
+    except ValueError as e:
+        m = str(e)
+        return None, "not a number" if m.startswith("could not convert") else m
+
+
+def ask(prompt):
+    try:
+        return input(prompt).strip()
+    except (EOFError, KeyboardInterrupt):
+        sys.exit("\nCancelled.")
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("conf"); ap.add_argument("kind", nargs="?", choices=[k for k, _ in KINDS])
+    ap.add_argument("-y", "--yes", action="store_true", help="use the saved parameters, ask nothing")
+    ap.add_argument("--show", action="store_true", help="print parameters and command only")
+    a = ap.parse_args()
+    conf = S.load(a.conf)
+    path = a.conf if a.conf.endswith(".conf") else a.conf + ".conf"
+    store = os.path.splitext(path)[0] + ".sim"
+    ini = configparser.ConfigParser(interpolation=None); ini.optionxform = str
+    try:
+        ini.read(store, encoding="utf-8")
+    except configparser.Error as e:
+        sys.exit("Cannot read %s: %s" % (store, e))
+    kind, quiet = a.kind, a.yes or a.show
+    if not kind:
+        if quiet:
+            sys.exit("Say which simulation: " + ", ".join(k for k, _ in KINDS))
+        print("Simulations for %s:" % conf["TOP"])
+        for n, (k, d) in enumerate(KINDS, 1):
+            print("  %d) %-6s %s" % (n, k, d))
+        while not kind:
+            x = ask("Choose 1-%d: " % len(KINDS))
+            kind = KINDS[int(x) - 1][0] if x.isdigit() and 1 <= int(x) <= len(KINDS) else x if x in dict(KINDS) else None
+    rc = 0
+    while True:
+        qs, saved, val = questions(kind, conf), dict(ini[kind]) if ini.has_section(kind) else {}, {}
+        if not quiet:
+            print("\n%s: %s\nPress Enter to keep the value in [brackets]." % (kind, dict(KINDS)[kind]))
+        for q in qs:
+            cur, err = valid(q, saved.get(q[0], q[3]))
+            if err:
+                if quiet:
+                    sys.exit("%s, [%s] %s = %s: %s" % (store, kind, q[0], saved[q[0]], err))
+                cur = q[3]
+            while not quiet:
+                x = ask("  %s [%s]: " % (q[2], cur))
+                if not x:
+                    break
+                new, err = valid(q, x)
+                if not err:
+                    cur = new; break
+                print("    Invalid: " + err)
+            val[q[0]] = cur
+        cmd = command(kind, path, qs, val)
+        line = " ".join(shlex.quote(c) for c in cmd)
+        if a.show:
+            print("\n".join("%-14s = %s" % x for x in val.items()) + "\n\nCommand: " + line); return
+        if not quiet:
+            ini[kind] = val
+            with open(store, "w", encoding="utf-8") as f:
+                f.write("# Simulation parameters of %s, written by 'sim'. Edit by hand if you like, then run: sim %s %s -y\n" % (conf["TOP"], os.path.basename(path), kind))
+                ini.write(f)
+            print("\nSaved to " + store)
+        print("Running: %s\n" % line, flush=True)
+        rc = subprocess.run([sys.executable, os.path.join(HERE, cmd[0])] + cmd[1:]).returncode
+        if quiet:
+            sys.exit(rc)
+        if ask("\nChange parameters and run again? [y/N]: ").lower() not in ("y", "yes"):
+            print("Same run again without questions: sim %s %s -y" % (path, kind)); sys.exit(rc)
+
+
+main()

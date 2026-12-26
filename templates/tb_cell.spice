@@ -1,0 +1,45 @@
+* Testbench of @CELL@: delay from @IN@ to @OUT@, rise/fall time, average power, PDP
+* Used by check_cell and sim_pvt: do NOT put .lib, .include or .temp here.
+.param SUP=1.8
+.param CLOAD=10f
+* TSLEW: input edge time, THALF: half period. Change them here, or run: sim @CELL@.conf pvt
+.param TSLEW=100p
+.param THALF=5n
+Vsup n_vdd 0 {SUP}
+* (the 1f keeps two pulse breakpoints from colliding by rounding)
+V_@IN@ n_@IN@ 0 pulse(0 {SUP} 1n {TSLEW} {TSLEW} {THALF-TSLEW-1f} {2*THALF})
+* The other inputs are held at 1. Change {SUP} to 0 where needed, so that @OUT@ follows @IN@.
+@SIDE@
+* Output load
+@LOADS@
+* The pin order must match the .subckt @CELL@ line of the netlist: @PORTS@
+Xdut @PINS@n_vdd 0 @CELL@
+.tran {THALF/1000} {1n+4.2*THALF}
+.control
+run
+let vs = v(n_vdd)[0]
+let vh = vs/2
+* time marks: second rising (r2) and second falling (f2) edge of @IN@, tp = period
+meas tran r1 WHEN v(n_@IN@)=$&vh RISE=1
+meas tran r2 WHEN v(n_@IN@)=$&vh RISE=2
+meas tran f2 WHEN v(n_@IN@)=$&vh FALL=2
+let tp = r2-r1
+let ta = r2-0.05*tp
+let tb = f2-0.05*tp
+let te = ta+tp
+* t_inr: delay after @IN@ rises; t_inf: delay after @IN@ falls
+meas tran t_inr TRIG v(n_@IN@) VAL=$&vh RISE=2 TARG v(n_@OUT@) VAL=$&vh CROSS=1 TD=$&ta
+meas tran t_inf TRIG v(n_@IN@) VAL=$&vh FALL=2 TARG v(n_@OUT@) VAL=$&vh CROSS=1 TD=$&tb
+* t_rise, t_fall: rise and fall time of @OUT@ (10%-90% of VDD)
+let v1 = vs*0.1
+let v9 = vs*0.9
+meas tran t_rise TRIG v(n_@OUT@) VAL=$&v1 RISE=1 TD=$&ta TARG v(n_@OUT@) VAL=$&v9 RISE=1 TD=$&ta
+meas tran t_fall TRIG v(n_@OUT@) VAL=$&v9 FALL=1 TD=$&ta TARG v(n_@OUT@) VAL=$&v1 FALL=1 TD=$&ta
+meas tran iavg AVG i(vsup) FROM=$&ta TO=$&te
+let tpd = (t_inr+t_inf)/2
+let pavg = -iavg*vs
+let pdp = pavg*tpd
+print tpd pavg pdp
+write wave_RUNNAME.raw v(n_@IN@) v(n_@OUT@)
+.endc
+.end

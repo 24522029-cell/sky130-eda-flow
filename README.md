@@ -1,8 +1,10 @@
 # sky130-eda-flow
 
-Bộ công cụ thiết kế layout SKY130 chạy trên **WSL2 Ubuntu**: vẽ schematic, mô phỏng, vẽ layout, kiểm tra DRC/LVS, trích ký sinh và mô phỏng sau layout. Cài bằng một lệnh, kiểm tra mỗi cell bằng một lệnh.
+Bộ phần mềm và thiết lập để thiết kế mạch SKY130 trên **WSL2 Ubuntu**. Một lệnh cài xschem, ngspice, KLayout, magic, netgen và PDK SKY130A, kèm thư viện PCell và các lệnh kiểm tra.
 
-![Layout full adder transmission gate](docs/fa_tg_xs.png)
+Repo **không chứa mạch làm sẵn**. Bạn tự thiết kế cell của mình theo hướng dẫn chung.
+
+![Thư viện PCell cho KLayout](docs/pcell_gallery.png)
 
 ## Cài đặt
 
@@ -22,49 +24,39 @@ source env/sky130.env
 ```
 Bước cuối của bộ cài tự kiểm tra. Đạt khi có dòng `all modules OK` và không có dòng `FAIL`.
 
-## Chạy thử
+## Thiết kế một cell
 
 ```bash
-check_all designs/inv       # inverter
-check_all designs/fa_tg     # full adder transmission gate
+new_cell MYCELL "A B" "Y"          # 1. tạo thư mục designs/MYCELL
+cd designs/MYCELL
+xschem MYCELL.sch                  # 2. vẽ schematic
+netlist MYCELL.sch                 #    xuất netlist
+sim MYCELL.conf                    # 3-4. nhập thông số, tự chạy ra biểu đồ và log
+                                   #    hoặc gọi thẳng từng lệnh:
+sim_logic MYCELL.conf              # 3. kiểm tra logic (điền bảng chân trị trước)
+sim_dc MYCELL.conf                 # 4. đặc tuyến DC, ngưỡng, biên nhiễu
+sim_ratio MYCELL.conf              #    quét Wp/Wn: DC, rise/fall time, trễ
+sim_pvt MYCELL.conf                #    đo trễ, công suất ở 45 điều kiện PVT
+klayout -e -n sky130               # 5. vẽ layout, lưu thành MYCELL.gds
+check_cell -f MYCELL.conf          # 6. DRC, LVS, trích ký sinh
+sim_logic MYCELL.conf --view rc    # 7. kiểm tra lại sau layout
+sim_pvt MYCELL.conf --view rc
 ```
-Bốn cột DRC/LVS phải là `PASS`. Số đo nằm trong `designs/<cell>/ket_qua/<TEN>/summary.txt`.
-
-## Lệnh hay dùng
-
-| Việc | Lệnh |
-|---|---|
-| Mở schematic | `xschem designs/inv/INV.sch` |
-| Xuất netlist cho LVS | `netlist designs/inv/INV.sch` |
-| Mở layout | `klayout -e -n sky130 designs/fa_tg/fa_tg_xs.gds` |
-| Kiểm tra một cell | `check_cell -f designs/inv/INV.conf` |
-| Kiểm tra cả thư mục | `check_all designs/inv` |
-| Kiểm tra lại bản cài | `bash install/90_verify.sh` |
-
-## Cấu trúc
-
-```
-install/    bộ cài theo module; versions.env chốt phiên bản tool
-env/        sky130.env: PDK_ROOT, KLAYOUT_PATH, PATH
-flow/       netlist, check_cell, check_all
-klayout/    thư viện PCell SKY130_FA (transistor) và SKY130_VIA (via, contact)
-designs/    mạch mẫu: inv, fa_tg
-templates/  file cấu hình mẫu cho cell mới
-tests/      kiểm tra PCell và ngspice
-tools/      ghi phiên bản tool, chẩn đoán KLayout, đóng gói PCell
-docs/       tài liệu
-```
+Các lệnh `sim_...` vẽ biểu đồ bằng ngspice (`.svg`) và ghi số liệu vào `.log` trong `results/`. Thêm `-h` sau các lệnh `sim_...` để xem mọi tùy chọn.
 
 ## Tài liệu
 
-- [Cài đặt, sử dụng, xử lý sự cố](docs/HUONG_DAN.md)
-- [Dùng xschem, KLayout, magic, netgen với PCell và cell mẫu](docs/HUONG_DAN_CONG_CU.md)
-- [Thiết kế một cell từ đầu đến cuối](docs/HUONG_DAN_THIET_KE.md)
-- [Thư viện PCell](docs/pcell_library.md)
+| Tài liệu | Nội dung |
+|---|---|
+| [HUONG_DAN.md](docs/HUONG_DAN.md) | Cài đặt, xử lý sự cố |
+| [HUONG_DAN_THIET_KE.md](docs/HUONG_DAN_THIET_KE.md) | Quy trình 7 bước cho mọi cell |
+| [HUONG_DAN_CONG_CU.md](docs/HUONG_DAN_CONG_CU.md) | Cách dùng PCell, xschem, KLayout, magic |
+| [HUONG_DAN_KIEM_TRA.md](docs/HUONG_DAN_KIEM_TRA.md) | Lệnh netgen, kiểm tra logic, DC và tỉ lệ Wp/Wn, PVT |
+| [pcell_library.md](docs/pcell_library.md) | Chi tiết kỹ thuật của thư viện PCell |
 
 ## Đóng góp
 
-Tạo nhánh riêng, đặt mạch vào `designs/<ten_cell>/`, chạy `check_all designs/<ten_cell>` đạt hết rồi mở Pull Request. Không commit PDK, thư mục `ket_qua/` hay file sóng (`.gitignore` đã chặn sẵn).
+Repo nhận cải tiến cho bộ cài, công cụ, PCell và tài liệu, qua Pull Request. Không gửi mạch cá nhân: thư mục `designs/` đã được git bỏ qua.
 
 ## Giấy phép
 

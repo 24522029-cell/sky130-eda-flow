@@ -1,24 +1,15 @@
-# Hướng dẫn dùng xschem, KLayout, magic, netgen với các cell và PCell trong repo
+# Hướng dẫn dùng xschem, KLayout, magic
 
-Tài liệu này nói cách thao tác trên từng công cụ. Quy trình thiết kế một cell từ đầu đến cuối nằm ở [HUONG_DAN_THIET_KE.md](HUONG_DAN_THIET_KE.md).
+Tài liệu này nói cách thao tác trên từng công cụ, dùng cho mọi thiết kế. Trong các lệnh, thay `MYCELL` bằng tên cell của bạn.
 
-Trong mọi terminal mới, môi trường đã được nạp sẵn qua `~/.bashrc`. Nếu chưa, chạy:
-```bash
-source ~/sky130-eda-flow/env/sky130.env
-```
+- Quy trình từ đầu đến cuối: [HUONG_DAN_THIET_KE.md](HUONG_DAN_THIET_KE.md)
+- netgen, kiểm tra logic, DC, tỉ lệ Wp/Wn và PVT: [HUONG_DAN_KIEM_TRA.md](HUONG_DAN_KIEM_TRA.md)
 
-| Công cụ | Dùng để | Đầu vào | Đầu ra |
-|---|---|---|---|
-| xschem | Vẽ schematic, xuất netlist | `.sch`, `.sym` | `.spice` |
-| KLayout | Vẽ layout bằng PCell | `.gds` | `.gds` |
-| magic | DRC, trích netlist và ký sinh | `.gds` | `.spice` |
-| netgen | LVS: so netlist layout với schematic | hai file `.spice` | báo cáo |
-
-`check_cell` chạy tự động phần magic và netgen. Mục 3 và 4 dành cho lúc cần tự xem lỗi.
+Mỗi terminal mới đã tự nạp môi trường qua `~/.bashrc`. Nếu chưa, chạy `source ~/sky130-eda-flow/env/sky130.env`.
 
 ---
 
-## 1. Những gì có sẵn trong repo
+## 1. Thư viện PCell cho KLayout
 
 ### 1.1. PCell transistor: thư viện `SKY130_FA`
 
@@ -33,10 +24,10 @@ Chọn đúng cặp: PCell trong KLayout và symbol trong xschem phải cùng lo
 | `nfet_01v8_lvt` | `sky130_fd_pr/nfet_01v8_lvt.sym` | 0.15 | Ngưỡng thấp: nhanh hơn, rò nhiều hơn |
 | `pfet_01v8_lvt` | `sky130_fd_pr/pfet_01v8_lvt.sym` | **0.35** | PCell không tự chặn L < 0.35: phải tự nhập |
 | `pfet_01v8_hvt` | `sky130_fd_pr/pfet_01v8_hvt.sym` | 0.15 | Ngưỡng cao: rò ít, chậm hơn |
-| `nfet_g5v0d10v5` | `sky130_fd_pr/nfet_g5v0d10v5.sym` | 0.50 | NMOS 5 V. **Để `tap` = Không**, xem lưu ý dưới |
+| `nfet_g5v0d10v5` | `sky130_fd_pr/nfet_g5v0d10v5.sym` | 0.50 | NMOS 5 V. **Để `Bulk tap` = None**, xem lưu ý dưới |
 | `pfet_g5v0d10v5` | `sky130_fd_pr/pfet_g5v0d10v5.sym` | 0.50 | PMOS 5 V |
 
-> **Lưu ý với `nfet_g5v0d10v5`:** khi bật bulk tap, magic báo lỗi DRC `diff/tap.15b` (tap cách diff dưới 0.37 µm). Hãy để `tap` = Không rồi đặt `licon_ptap` riêng, cách diff ít nhất 0.37 µm.
+> **Lưu ý với `nfet_g5v0d10v5`:** khi bật bulk tap, magic báo lỗi DRC `diff/tap.15b` (tap cách diff dưới 0.37 µm). Hãy để `Bulk tap` = `None` rồi đặt `licon_ptap` riêng, cách diff ít nhất 0.37 µm.
 
 Tham số của mọi PCell transistor:
 
@@ -44,10 +35,10 @@ Tham số của mọi PCell transistor:
 |---|---|---|
 | `Width W (um)` | Bề rộng của **một** finger | 0.42 |
 | `Length L (um)` | Chiều dài kênh | 0.15 |
-| `So finger (nf)` | Số finger; tổng bề rộng = W × nf | 1 |
-| `Gate contact` | Vị trí tiếp xúc cổng: Không / Trên / Dưới | Trên |
-| `Them mcon + met1 tren S/D` | Đưa source/drain lên met1 | Tắt |
-| `Bulk tap` | Tiếp xúc thân (bulk): Không / Trái / Phải / hai bên | Không |
+| `Number of fingers (nf)` | Số finger; tổng bề rộng = W × nf | 1 |
+| `Gate contact` | Vị trí tiếp xúc cổng: `None` (không), `Top` (trên), `Bottom` (dưới) | `Top` |
+| `Add mcon + met1 on S/D` | Đưa source/drain lên met1 | Tắt |
+| `Bulk tap` | Tiếp xúc thân (bulk): `None`, `Left`, `Right`, `Both` | `None` |
 
 > **W khác nhau giữa hai công cụ:** W trong PCell là của một finger, còn W trong symbol xschem là **tổng**. Ví dụ W = 2, nf = 2 trong xschem ứng với W = 1, nf = 2 trong PCell.
 
@@ -70,24 +61,16 @@ Tham số của mọi PCell transistor:
 
 `SKY130_FA` còn có PCell `via` đời cũ, giữ lại để mở được layout cũ. Với layout mới, dùng `SKY130_VIA`.
 
-### 1.3. Cell mẫu
-
-| Cell | Schematic / netlist | Layout | Kích thước (µm) |
-|---|---|---|---|
-| `INV` | `designs/inv/INV.sch`, `INV.sym`, `inv_sch.spice` | `designs/inv/inv_fixed.gds` | PMOS 1.8/0.26, NMOS 0.42/0.26 |
-| `TG` | `designs/fa_tg/sch/tg.spice` | `designs/fa_tg/tg.gds` | PMOS 0.84/0.26, NMOS 0.42/0.26 |
-| `FA_TG_xs` | `designs/fa_tg/sch/fa_tg_xs.spice` | `designs/fa_tg/fa_tg_xs.gds` | 6 inverter + 6 TG |
-
-Ở cell `TG`, chân `en` nối vào cổng **PMOS**, `enb` nối vào cổng **NMOS**. TG dẫn khi `en` = 0 và `enb` = 1.
-
 ---
 
 ## 2. xschem
 
 ### 2.1. Mở
 ```bash
-xschem ~/sky130-eda-flow/designs/inv/INV.sch
+cd ~/sky130-eda-flow/designs/MYCELL
+xschem MYCELL.sch
 ```
+Nếu file chưa có, xschem mở trang trống và tạo file khi bạn lưu.
 
 ### 2.2. Phím hay dùng
 
@@ -103,26 +86,24 @@ xschem ~/sky130-eda-flow/designs/inv/INV.sch
 
 Chữ in hoa trong bảng chỉ là tên phím; chỉ giữ Shift khi bảng ghi `Shift`. Nhấn `?` để xem toàn bộ phím.
 
-### 2.3. Đặt transistor
-1. Nhấn `Shift+I`, vào `sky130_fd_pr`, chọn symbol theo bảng ở mục 1.1.
-2. Nhấp để đặt, chọn linh kiện rồi nhấn `Q`, sửa `W`, `L`, `nf`.
+### 2.3. Vẽ schematic
+1. Nhấn `Shift+I`, vào `sky130_fd_pr`, chọn transistor theo bảng ở mục 1.1.
+2. Nhấp để đặt. Chọn linh kiện, nhấn `Q` để sửa `W`, `L`, `nf`.
 3. Nối dây bằng `W`. Đặt chân: `devices/ipin.sym` (vào), `opin.sym` (ra), `iopin.sym` (VDD, VSS).
-4. Nối chân thân: PMOS vào VDD, NMOS vào VSS.
+4. Nối chân thân của mọi transistor: PMOS vào VDD, NMOS vào VSS.
+5. Lưu với tên trùng tên cell: `MYCELL.sch`.
 
-### 2.4. Dùng `INV` làm instance trong mạch lớn hơn
-1. Trong schematic mới, nhấn `Shift+I`, vào thư mục `designs` của repo, chọn `inv/INV.sym`.
-2. Đặt bao nhiêu bản tùy ý, nối các chân `X`, `Y`, `VDD`, `VSS`.
-3. Chọn instance rồi nhấn `E` để xem mạch bên trong, `Ctrl+E` để quay ra.
-
-Muốn cell của bạn cũng dùng được như vậy: mở `.sch` của nó, nhấn `A` để tạo `.sym`, rồi đặt cả hai file trong `designs/<cell>/`.
+### 2.4. Dùng cell của bạn làm instance trong mạch lớn hơn
+1. Mở `.sch` của cell con, nhấn `A` để tạo symbol `.sym`.
+2. Để `.sch` và `.sym` cùng trong `designs/<cell con>/`.
+3. Ở mạch lớn, nhấn `Shift+I`, vào thư mục `designs`, chọn symbol đó. Đặt bao nhiêu bản tùy ý.
+4. Chọn một instance rồi nhấn `E` để xem bên trong, `Ctrl+E` để quay ra.
 
 ### 2.5. Xuất netlist
 ```bash
-cd ~/sky130-eda-flow/designs/inv
-netlist INV.sch /tmp/INV.spice
-cat /tmp/INV.spice
+netlist MYCELL.sch
 ```
-Bỏ tên file thứ hai thì netlist được ghi cạnh file `.sch`. Netlist đúng có dòng `.subckt INV X Y VDD VSS` và không có chữ `IS MISSING`.
+Lệnh tạo `MYCELL.spice` cạnh file `.sch`. Netlist đúng có dòng `.subckt MYCELL <các chân>`. Lệnh tự báo lỗi nếu thiếu symbol.
 
 ---
 
@@ -130,25 +111,18 @@ Bỏ tên file thứ hai thì netlist được ghi cạnh file `.sch`. Netlist �
 
 ### 3.1. Mở
 ```bash
-klayout -e -n sky130 ~/sky130-eda-flow/designs/fa_tg/fa_tg_xs.gds
+klayout -e -n sky130                 # tạo layout mới
+klayout -e -n sky130 MYCELL.gds      # mở layout đã có
 ```
-Phải có `-e` (chế độ sửa) và `-n sky130` (công nghệ). Nhấn `*` để hiện mọi tầng phân cấp và `F2` để xem toàn bộ. Nếu chỉ thấy khung rỗng thì thường là chưa nhấn `*`.
+Phải có `-e` (chế độ sửa) và `-n sky130` (công nghệ). Nhấn `*` để hiện mọi tầng phân cấp, `F2` để xem toàn bộ.
+
+Tạo mới bằng **File → New Layout**: Technology `sky130`, Top cell `MYCELL`, dbu `0.001`. Lưu thành `designs/MYCELL/MYCELL.gds`.
 
 ### 3.2. Đặt PCell
-1. Bấm nút **Instance** trên thanh công cụ.
-2. Nhấn `F3` nếu bảng tùy chọn chưa hiện.
-3. Ở ô **Library** chọn `SKY130_FA` hoặc `SKY130_VIA`, ở ô **Cell** chọn PCell.
-4. Mở thẻ **PCell**, nhập tham số, rồi nhấp vào vùng vẽ để đặt. Nhấn `Esc` để dừng.
-5. Sửa sau khi đặt: chọn instance rồi nhấn `Q`.
-
-**Ví dụ inverter 1.8/0.42, L = 0.26:**
-
-| Đặt | Thư viện / PCell | Tham số |
-|---|---|---|
-| PMOS (trên) | `SKY130_FA` / `pfet_01v8` | W 1.8, L 0.26, nf 1, cổng Dưới, bật met1, tap Trái |
-| NMOS (dưới) | `SKY130_FA` / `nfet_01v8` | W 0.42, L 0.26, nf 1, cổng Trên, bật met1, tap Trái |
-
-Sau đó nối hai cổng bằng `li1`, nối hai drain bằng `met1`, nối source và tap của PMOS vào VDD, của NMOS vào VSS.
+1. Bấm nút **Instance** trên thanh công cụ. Nhấn `F3` nếu bảng tùy chọn chưa hiện.
+2. Ở ô **Library** chọn `SKY130_FA` hoặc `SKY130_VIA`, ở ô **Cell** chọn PCell.
+3. Mở thẻ **PCell**, nhập tham số theo schematic, nhấp vào vùng vẽ để đặt. Nhấn `Esc` để dừng.
+4. Sửa sau khi đặt: chọn instance rồi nhấn `Q`.
 
 ### 3.3. Vẽ dây và nhãn
 - Chọn lớp ở bảng Layers rồi dùng công cụ **Box** hoặc **Path**. Dây dùng lớp `.drawing`.
@@ -161,28 +135,28 @@ Sau đó nối hai cổng bằng `li1`, nối hai drain bằng `met1`, nối sou
 | met1 | 68/20 | 68/5 | 0.14 |
 | met2 | 69/20 | 69/5 | 0.14 |
 
-### 3.4. Dùng lại `INV` hoặc `TG` trong layout khác
-1. **File → Import → Other Files Into Current**, chọn `inv_fixed.gds` hoặc `tg.gds`.
+### 3.4. Dùng cell đã vẽ trong layout khác
+1. **File → Import → Other Files Into Current**, chọn file `.gds` của cell con.
 2. Bấm **Instance**, để Library là layout hiện tại, chọn cell vừa nhập.
-3. Đặt các cell sao cho ray VDD và VSS thẳng hàng.
+3. Đặt sao cho các ray VDD và VSS thẳng hàng. Top cell vẫn phải trùng tên với `.subckt` của mạch lớn.
 
-Khi có nhiều cell trong file, top cell vẫn phải trùng tên với `.subckt`.
-
-### 3.5. Xem lỗi
-- **DRC:** **Tools → Marker Browser**, mở `ket_qua/<TEN>/drc_klayout.lyrdb`, bấm từng lỗi để nhảy tới vị trí.
-- **LVS:** **Tools → Netlist Browser**, mở `ket_qua/<TEN>/lvs_klayout.lvsdb`.
+### 3.5. Xem lỗi do `check_cell` báo
+- **DRC:** **Tools → Marker Browser**, mở `results/MYCELL/drc_klayout.lyrdb`, bấm từng lỗi để nhảy tới vị trí.
+- **LVS:** **Tools → Netlist Browser**, mở `results/MYCELL/lvs_klayout.lvsdb`.
 
 ---
 
 ## 4. magic
 
+`check_cell` đã tự chạy magic. Mở magic bằng tay khi cần tìm nguyên nhân lỗi.
+
 ### 4.1. Mở
 ```bash
-mkdir -p ~/work/inv && cd ~/work/inv
-cp ~/sky130-eda-flow/designs/inv/inv_fixed.gds ~/sky130-eda-flow/designs/inv/inv_sch.spice .
+cd ~/sky130-eda-flow/designs/MYCELL
+mkdir -p magic && cd magic
 magic-sky130 -d X11
 ```
-magic mở hai cửa sổ: cửa sổ vẽ và cửa sổ lệnh (console). Các lệnh dưới đây gõ vào console.
+magic mở cửa sổ vẽ và cửa sổ lệnh (console). Các lệnh dưới đây gõ vào console.
 
 ### 4.2. Thao tác trong cửa sổ vẽ
 
@@ -198,10 +172,10 @@ magic mở hai cửa sổ: cửa sổ vẽ và cửa sổ lệnh (console). Các
 
 ### 4.3. Nạp layout và kiểm tra DRC
 ```tcl
-gds read inv_fixed.gds
-load INV
-flatten INV_flat
-load INV_flat
+gds read ../MYCELL.gds
+load MYCELL
+flatten MYCELL_flat
+load MYCELL_flat
 select top cell
 port makeall
 drc style drc(full)
@@ -210,16 +184,14 @@ drc catchup
 drc list count total
 drc listall why
 ```
-Đạt khi `drc list count total` trả về `0`. Luôn chọn `drc(full)`, vì chế độ mặc định khi vẽ bỏ qua nhiều luật.
-
-Với cell có PCell via, dòng `Cell "via" has the name of its PCell; renamed` là bình thường.
+Đạt khi `drc list count total` trả về `0`. Luôn chọn `drc(full)`, vì chế độ mặc định khi vẽ bỏ qua nhiều luật. Dòng `Cell "..." has the name of its PCell; renamed` là bình thường.
 
 ### 4.4. Trích netlist cho LVS
 ```tcl
 extract all
 ext2spice lvs
 ext2spice subcircuit top on
-ext2spice -o inv_magic.spice
+ext2spice -o MYCELL_layout.spice
 ```
 
 ### 4.5. Trích tụ ký sinh
@@ -227,64 +199,21 @@ ext2spice -o inv_magic.spice
 ext2spice lvs
 ext2spice cthresh 0
 ext2spice subcircuit top on
-ext2spice -o inv_pex.spice
+ext2spice -o MYCELL_pex.spice
 quit -noprompt
 ```
-File `inv_pex.spice` có thêm các dòng `C0`, `C1`... là tụ ký sinh; INV mẫu có 6 tụ, tổng khoảng 1.9 fF. Muốn có cả điện trở, dùng `check_cell` vì nó chạy sẵn các bước này.
-
-### 4.6. magic nhận dạng PCell thành linh kiện nào
-Mỗi PCell transistor được magic trích thành `sky130_fd_pr__<tên PCell>`, ví dụ `pfet_01v8_hvt` thành `sky130_fd_pr__pfet_01v8_hvt`. PCell có nf = 2 được trích thành hai transistor song song, và netgen tự gộp lại khi so.
+Các dòng `C0`, `C1`... trong file là tụ ký sinh. Muốn có cả điện trở, dùng `check_cell`.
 
 ---
 
-## 5. netgen
-
-### 5.1. Chạy LVS
-Trong thư mục vừa trích ở mục 4:
-```bash
-netgen -batch lvs "inv_magic.spice INV_flat" "inv_sch.spice INV" \
-  $PDK_ROOT/sky130A/libs.tech/netgen/sky130A_setup.tcl lvs.txt
-```
-Mỗi cặp ngoặc kép gồm **tên file** và **tên cell**: layout trước, schematic sau.
-
-### 5.2. Đọc kết quả
-```bash
-grep -E "Final result|match|Property errors" lvs.txt
-```
-
-| Thấy | Nghĩa là | Cần làm |
-|---|---|---|
-| `Circuits match uniquely.` và không có `Property errors` | **Đạt** | |
-| `Circuits match uniquely.` kèm `Property errors were found.` | **Chưa đạt**: nối đúng nhưng sai W, L | So tham số PCell với symbol |
-| `Netlists do not match.` | Sai kết nối hoặc thiếu linh kiện | So số device và số net ở phần `Subcircuit summary` |
-| Các chân không khớp | Sai hoặc thiếu nhãn | Kiểm tra lớp nhãn, chữ hoa/thường, vị trí nhãn |
-
-Đừng chỉ tìm dòng `match uniquely`: dòng đó vẫn hiện khi W hoặc L bị sai.
-
-### 5.3. Đoán lỗi từ số net
-- Layout **ít net hơn** schematic: có hai net bị chập.
-- Layout **nhiều net hơn** schematic: có net bị hở, thường do thiếu `mcon` hoặc via.
-- Có net thân riêng, không phải VDD hoặc VSS: thiếu `licon_ntap`, `licon_ptap` hoặc chưa bật `Bulk tap`.
-
----
-
-## 6. Chạy tất cả bằng một lệnh
-
-```bash
-check_cell -f ~/sky130-eda-flow/designs/inv/INV.conf
-```
-Lệnh này chạy DRC và LVS bằng cả KLayout lẫn magic/netgen, trích ký sinh và mô phỏng. Kết quả nằm trong `designs/inv/ket_qua/INV/summary.txt`.
-
-Cách làm hợp lý: vẽ trong xschem và KLayout, chạy `check_cell`, và chỉ mở magic hoặc netgen bằng tay khi cần tìm nguyên nhân lỗi.
-
-## 7. Lỗi hay gặp với PCell
+## 5. Lỗi hay gặp
 
 | Triệu chứng | Nguyên nhân | Cách sửa |
 |---|---|---|
 | Không thấy `SKY130_FA` / `SKY130_VIA` | Chưa nạp môi trường, hoặc KLayout cũ hơn 0.30 | `source env/sky130.env`, kiểm tra `klayout -v` |
-| LVS lệch W đúng nf lần | Nhập W tổng vào PCell | W trong PCell = W tổng / nf |
-| LVS báo khác loại linh kiện | Symbol và PCell khác loại | Đối chiếu bảng mục 1.1 |
-| magic báo lỗi `LU.2`, `LU.3` hoặc `nwell.4` | Thiếu tap gần transistor | Bật `Bulk tap` hoặc đặt `licon_ptap` / `licon_ntap` |
+| KLayout chỉ hiện khung rỗng | Chưa hiện các tầng dưới | Nhấn `*` rồi `F2` |
+| magic báo `LU.2`, `LU.3` hoặc `nwell.4` | Thiếu tiếp xúc thân gần transistor | Bật `Bulk tap` hoặc đặt `licon_ptap` / `licon_ntap` |
+| magic báo `poly.1b` | `pfet_01v8_lvt` có L < 0.35 | Tăng L lên 0.35 trở lên |
 | magic báo `diff/tap.15b` | `nfet_g5v0d10v5` có bật tap | Xem lưu ý ở mục 1.1 |
 | Cửa sổ magic đen | Lỗi đồ họa trên WSLg | Mở bằng `magic-sky130 -d X11` |
-| xschem không thấy `inv/INV.sym` | `~/.xschem/xschemrc` là bản cũ | Xóa file đó, chạy `bash install/install_eda.sh --only env` |
+| xschem không thấy symbol của cell bạn | Cell không nằm trong `designs/`, hoặc `~/.xschem/xschemrc` là bản cũ | Chuyển cell vào `designs/`; hoặc xóa file đó rồi chạy `bash install/install_eda.sh --only env` |

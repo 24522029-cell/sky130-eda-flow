@@ -1,0 +1,175 @@
+#!/usr/bin/env python3
+"""Wp/Wn sweep: DC threshold (VM), rise/fall time, delay and PDP for every ratio, then the balanced ratios.
+
+  sim_ratio CELL.conf                          ratios 1 to 4, step 0.5
+  sim_ratio CELL.conf -r 1,1.5,2,2.5,3
+  sim_ratio CELL.conf --in B --out Y --set A=1
+  sim_ratio CELL.conf --load 10                10 fF capacitor instead of FO4
+
+Wn stays as in the netlist. Every PMOS is scaled by the same factor so that the largest Wp = ratio x the largest Wn.
+Only the simulated netlist is changed, never your schematic or layout.
+"""
+import argparse, csv, os, re, sys
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "lib"))
+import simlib as S
+
+COLS = ["vm", "t_rise", "t_fall", "tplh", "tphl", "tpd", "pdp"]
+WRE = re.compile(r"(\bw\s*=\s*)(\S+)", re.I)
+
+
+def widths(txt, kind):
+    out = []
+    for l in txt.splitlines():
+        if re.match(r"\s*x", l, re.I) and "sky130_fd_pr__%sfet" % kind in l.lower():
+            m = WRE.search(l)
+            try:
+                out.append(float(m.group(2)))
+            except (AttributeError, ValueError):
+                S.die("W must be a number in the netlist: " + l.strip())
+    return out
+
+
+def scale(txt, k):
+    def one(l):
+        if re.match(r"\s*x", l, re.I) and "sky130_fd_pr__pfet" in l.lower():
+            return WRE.sub(lambda m: "%s%g" % (m.group(1), round(float(m.group(2)) * k / 0.005) * 0.005), l)
+        return l
+    return "\n".join(one(l) for l in txt.splitlines()) + "\n"
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("conf")
+    ap.add_argument("-r", "--ratio", default="1,1.5,2,2.5,3,3.5,4", help="Wp/Wn ratios: 1,1.5,2 or start:stop:step, e.g. 1:4:0.25")
+    ap.add_argument("--in", dest="pin", help="input pin")
+    ap.add_argument("--out", dest="pout", help="output pin")
+    ap.add_argument("--set", dest="side", help="level of the other inputs, e.g. B=1,C=0")
+    ap.add_argument("--fo", type=int, default=4, help="load = N copies of the cell itself (default 4)")
+    ap.add_argument("--load", type=float, help="capacitive load (fF), instead of --fo")
+    ap.add_argument("--slew", type=float, default=100, help="input edge time 0-100%% (ps), default 100")
+    ap.add_argument("--half", type=float, default=5, help="half period (ns), default 5")
+    ap.add_argument("-c", "--corner", default="tt"); ap.add_argument("-v", "--vdd", type=float, default=1.8)
+    ap.add_argument("-t", "--temp", type=float, default=27, help="one temperature, e.g. -t=-40")
+    ap.add_argument("-j", "--jobs", type=int, default=max(1, (os.cpu_count() or 2) // 2))
+    a = ap.parse_args()
+    if a.corner not in S.CORNERS:
+        S.die("unknown corner: " + a.corner)
+    ratios = sorted(S.expand(a.ratio, "-r"))
+    if not ratios or ratios[0] <= 0:
+        S.die("ratios must be greater than 0")
+    conf = S.load(a.conf)
+    ins, outs, i, o, side = S.choose_path(conf, a.pin, a.pout, a.side)
+    net = conf.get("SCH")
+    ports, lib, wd = S.subckt_ports(net, conf["TOP"]), S.model_lib(), S.workdir(conf, "ratio", "pre")
+    node = S.pin_nodes(conf, ports, ins, outs)
+    txt = open(net, encoding="utf-8").read()
+    wn, wp = widths(re.sub(r"\n\+", " ", txt), "n"), widths(re.sub(r"\n\+", " ", txt), "p")
+    if not wn or not wp:
+        S.die("the netlist needs both sky130 nfet and pfet devices")
+    txt, wn0, wp0 = re.sub(r"\n\+", " ", txt), max(wn), max(wp)
+    small = [r for r in ratios if min(wp) * r * wn0 / wp0 < 0.42 - 1e-9]
+    if small:
+        print("Skipping ratio(s) %s: a PMOS would be narrower than 0.42 um. Increase Wn to go lower." % ", ".join("%g" % r for r in small))
+        ratios = [r for r in ratios if r not in small]
+    if not ratios:
+        S.die("no ratio left to run")
+    H, v, tr = a.half, a.vdd, a.slew / 1000
+
+    def one(r):
+        tag = "r%g" % r
+        nf = os.path.join(S.detail(wd), tag + ".spice")
+        open(nf, "w", encoding="utf-8").write(scale(txt, r * wn0 / wp0))
+        ni, no = node[i.lower()], node[o.lower()]
+        d = ["* Wp/Wn = %g" % r, ".lib %s %s" % (lib, a.corner), ".include %s" % nf, ".temp %g" % a.temp,
+             "Vsup n_vdd 0 %g" % v, "Vld n_vld 0 %g" % v,
+             "Vin %s 0 dc 0 pulse(0 %g 1n %gn %gn %.9gn %gn)" % (ni, v, tr, tr, H - tr - 1e-6, 2 * H),
+             S.dut_line("Xdut", ports, node, conf["TOP"])]
+        d += ["Vs%d %s 0 %g" % (k, node[x.lower()], v * q) for k, (x, q) in enumerate(side.items())]
+        if a.load is not None:
+            d.append("Cl %s 0 %gf" % (no, a.load))
+        else:
+            for k in range(a.fo):
+                n2 = dict(node, **{x.lower(): "l%d_%s" % (k, x.lower()) for x in outs})
+                n2[i.lower()] = no
+                n2 = {p: ("n_vld" if q == "n_vdd" else q) for p, q in n2.items()}
+                d.append(S.dut_line("Xl%d" % k, ports, n2, conf["TOP"]))
+        t0 = 1 + 2 * H - 0.3
+        d += [".control", "dc Vin 0 %g %g" % (v, v / 360), "wrdata %s.txt v(%s)" % (tag, no),
+              "tran 2p %gn" % (1 + 4 * H),
+              "write %s.raw v(%s) v(%s)" % (tag, ni, no),
+              "meas tran t_rise TRIG v(%s) VAL=%g RISE=1 TD=%gn TARG v(%s) VAL=%g RISE=1 TD=%gn" % (no, .1 * v, t0, no, .9 * v, t0),
+              "meas tran t_fall TRIG v(%s) VAL=%g FALL=1 TD=%gn TARG v(%s) VAL=%g FALL=1 TD=%gn" % (no, .9 * v, t0, no, .1 * v, t0),
+              "meas tran w_r WHEN v(%s)=%g RISE=1 TD=%gn" % (no, v / 2, t0), "meas tran w_f WHEN v(%s)=%g FALL=1 TD=%gn" % (no, v / 2, t0),
+              "meas tran i_avg AVG i(vsup) FROM=%gn TO=%gn" % (t0, t0 + 2 * H), ".endc", ".end"]
+        f = os.path.join(S.detail(wd), tag + ".txt")
+        if os.path.exists(f):
+            os.remove(f)
+        q = S.run_ngspice("\n".join(d) + "\n", tag, S.detail(wd))
+        xy = S.read_xy(f)
+        m = S.vtc_metrics(xy, v)
+        up, dn = (1 + 2 * H + tr / 2) * 1e-9, (1 + 3 * H + tr / 2) * 1e-9      # input crosses VDD/2
+        res = {k: q[k] for k in ("t_rise", "t_fall") if k in q}
+        res["vm"] = m.get("vm")
+        if "w_r" in q and "w_f" in q:
+            res["tplh"], res["tphl"] = (q["w_r"] - dn, q["w_f"] - up) if m.get("inv", True) else (q["w_r"] - up, q["w_f"] - dn)
+            res["tpd"] = (res["tplh"] + res["tphl"]) / 2
+            if "i_avg" in q:
+                res["pdp"] = -q["i_avg"] * v * res["tpd"]
+        return xy, res
+
+    S.start_log(wd, "ratio", conf, net)
+    print("%s: %s -> %s%s | %s, %.2f V, %g C | Wn = %g um, load %s, input edge %g ps" % (
+        conf["TOP"], i, o, "".join(", %s=%d" % x for x in side.items()), a.corner, v, a.temp, wn0,
+        "%g fF" % a.load if a.load is not None else "FO%d" % a.fo, a.slew), flush=True)
+    data = S.run_all(lambda r: one(r), [(r,) for r in ratios], a.jobs)
+    head = ["Wp/Wn", "Wp(um)", "VM(V)", "t_rise(ps)", "t_fall(ps)", "tpLH(ps)", "tpHL(ps)", "tpd(ps)", "PDP(fJ)"]
+    unit = dict(vm=1, pdp=1e15)
+    print("\n" + "".join("%11s" % h for h in head))
+    fail = 0
+    with open(os.path.join(wd, "ratio.csv"), "w", newline="") as f:
+        w = csv.writer(f); w.writerow(head)
+        for r, (xy, q) in zip(ratios, data):
+            val = [q[k] * unit.get(k, 1e12) if q.get(k) is not None else None for k in COLS]
+            fail += None in val
+            w.writerow([r, r * wn0] + ["" if x is None else x for x in val])
+            print("%11g%11.3f" % (r, r * wn0) + "".join("%11s" % ("ERROR" if x is None else "%.3f" % x if k in ("vm", "pdp") else "%.1f" % x) for k, x in zip(COLS, val)))
+    if fail:
+        S.log_ngspice(wd, ["r%g" % r for r in ratios])
+        print("\nERROR: some ratios could not be measured. Try a larger --half, check --set, or run sim_logic first. Log: " + wd)
+        sys.exit(1)
+
+    def balance(label, fn):
+        ys = [fn(q) for _, q in data]
+        x = S.cross(ratios, ys)
+        if x is not None:
+            print("  %-34s Wp/Wn = %.2f   (Wp = %.2f um)" % (label, x, x * wn0))
+        else:
+            n = min(range(len(ys)), key=lambda k: abs(ys[k]))
+            print("  %-34s outside the sweep, closest at %g: sweep %s" % (label, ratios[n], "higher" if n else "lower"))
+
+    print("\nBalanced ratios (interpolated from the table):")
+    balance("VM = VDD/2", lambda q: q["vm"] - v / 2)
+    balance("t_rise = t_fall", lambda q: q["t_rise"] - q["t_fall"])
+    balance("tpLH = tpHL", lambda q: q["tplh"] - q["tphl"])
+    n = min(range(len(data)), key=lambda k: data[k][1]["tpd"])
+    print("  %-34s Wp/Wn = %g%s" % ("minimum tpd", ratios[n], "   (at the edge of the sweep)" if len(ratios) > 1 and n in (0, len(ratios) - 1) else ""))
+    print("The criteria usually give different ratios: choose the one that fits your goal.")
+    names = [("r%g" % r).replace(".", "p") for r in ratios]
+    S.write_raw(os.path.join(S.detail(wd), "ratio_dc.raw"), [("vin", [n, "vin_" + n], [[p[0], p[1], p[0]] for p in xy]) for n, (xy, q) in zip(names, data)])
+    S.write_raw(os.path.join(S.detail(wd), "ratio_plot.raw"), [("wp_wn", ["vm"] + COLS[1:6] + ["pdp"], [[r, q["vm"]] + [q[k] * 1e12 for k in COLS[1:6]] + [q["pdp"] * 1e15] for r, (xy, q) in zip(ratios, data)])])
+    n = "dc%d." % (len(names) + 1)
+    b = len(names) + 2          # ngspice numbers loaded plots consecutively: dc1 .. dcN dcN+1 tranN+2 ...
+    key = " ".join("tran%d=%g" % (k + b, r) for k, r in enumerate(ratios))
+    ni, no, t0 = node[i.lower()], node[o.lower()], 1 + 2 * H
+    S.ng_charts(wd, "ratio", ["details/ratio_dc.raw", "details/ratio_plot.raw"] + ["details/r%g.raw" % r for r in ratios], [
+        ("ratio_waves_in_rise", "tran%d.v(%s) " % (b, ni) + " ".join("tran%d.v(%s)" % (k + b, no) for k in range(len(ratios))), "%s: %s rising. Wp/Wn: %s" % (conf["TOP"], i, key), "s", "V", "xlimit %gn %gn" % (t0 - .05, t0 + .6)),
+        ("ratio_waves_in_fall", "tran%d.v(%s) " % (b, ni) + " ".join("tran%d.v(%s)" % (k + b, no) for k in range(len(ratios))), "%s: %s falling. Wp/Wn: %s" % (conf["TOP"], i, key), "s", "V", "xlimit %gn %gn" % (t0 + H - .05, t0 + H + .6)),
+        ("ratio_vtc", " ".join("dc%d.%s" % (k + 1, x) for k, x in enumerate(names)) + " dc1.vin_" + names[0], "%s: DC transfer vs Wp/Wn" % conf["TOP"], "V(%s) [V]" % i, "V(%s) [V]" % o, "")] + ([
+        ("ratio_vm", n + "vm", "%s: threshold VM vs Wp/Wn" % conf["TOP"], "Wp/Wn", "V", ""),
+        ("ratio_rise_fall", n + "t_rise " + n + "t_fall", "%s: rise / fall time 10-90%%" % conf["TOP"], "Wp/Wn", "ps", ""),
+        ("ratio_delay", " ".join(n + x for x in ("tplh", "tphl", "tpd")), "%s: delay vs Wp/Wn" % conf["TOP"], "Wp/Wn", "ps", ""),
+        ("ratio_pdp", n + "pdp", "%s: PDP vs Wp/Wn" % conf["TOP"], "Wp/Wn", "fJ", "")] if len(ratios) > 1 else []))
+    S.log_ngspice(wd, ["r%g" % r for r in ratios])
+
+
+main()

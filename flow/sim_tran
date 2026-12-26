@@ -1,0 +1,144 @@
+#!/usr/bin/env python3
+"""Transient simulation with your own input waveforms; measures every output edge.
+
+  sim_tran CELL.conf                                   inputs step through every combination
+  sim_tran CELL.conf --wave "A=0110,B=0011" --bit 5    5 ns per bit
+  sim_tran CELL.conf --wave "A=clk10,B=1" --stop 40    A is a 10 ns clock, B stays at 1
+  sim_tran CELL.conf -c tt,ss,ff --load 20 --slew 50
+
+--wave: per input a bit string (the last bit is held) or clk<period in ns>.
+"""
+import argparse, csv, os, re, sys
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "lib"))
+import simlib as S
+
+
+def edges(t, y, v):
+    """Edges of a signal: (direction, t50, 10-90% time); None when the swing is incomplete."""
+    out, n = [], len(t)
+    at = lambda k, lv: t[k - 1] + (t[k] - t[k - 1]) * (lv - y[k - 1]) / (y[k] - y[k - 1])
+    for k in range(1, n):
+        up = y[k - 1] < .5 * v <= y[k]
+        if up or y[k - 1] > .5 * v >= y[k]:
+            a, b = (.1 * v, .9 * v) if up else (.9 * v, .1 * v)
+            s = 1 if up else -1
+            i = next((j for j in range(k, 0, -1) if s * (y[j - 1] - a) < 0 <= s * (y[j] - a)), None)
+            e = next((j for j in range(k, n) if s * (y[j - 1] - b) < 0 <= s * (y[j] - b)), None)
+            back = e and any(s * (y[j] - .5 * v) < 0 for j in range(k, e))
+            out.append(("rise" if up else "fall", at(k, .5 * v), at(e, b) - at(i, a) if i and e and not back else None))
+    return out
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("conf")
+    ap.add_argument("--wave", help='e.g. "A=0110,B=clk10"')
+    ap.add_argument("--bit", type=float, default=5, help="bit duration (ns), default 5")
+    ap.add_argument("--slew", type=float, default=100, help="input edge time (ps), default 100")
+    ap.add_argument("--load", type=float, default=10, help="load on each output (fF), default 10")
+    ap.add_argument("--stop", type=float, help="simulation time (ns), default: fits --wave")
+    ap.add_argument("--step", type=float, default=5, help="time step (ps), default 5")
+    S.add_pvt_args(ap, False)
+    a = ap.parse_args()
+    if min(a.bit, a.slew, a.step) <= 0 or a.load < 0 or a.slew / 1000 > a.bit:
+        S.die("--bit, --slew and --step must be > 0, --slew not longer than a bit, --load >= 0")
+    conf = S.load(a.conf)
+    ins, outs, _ = S.read_table(conf.get("LOGIC"), need_out=False)
+    wave = {}
+    for x in (a.wave or "").replace(" ", "").split(","):
+        if x:
+            m = re.fullmatch(r"(\w+)=([01]+|clk[0-9.]+)", x, re.I)
+            if not m or m.group(1).lower() not in [i.lower() for i in ins]:
+                S.die("--wave is not valid: %s. Inputs: %s. Values: a string of 0/1, or clk<ns>" % (x, " ".join(ins)))
+            wave[m.group(1).lower()] = m.group(2).lower()
+    if not wave:
+        if len(ins) > 6:
+            S.die("%d inputs: please give --wave" % len(ins))
+        N = 2 ** len(ins)
+        wave = {x.lower(): "".join(str(k >> (len(ins) - 1 - j) & 1) for k in list(range(N)) + [0]) for j, x in enumerate(ins)}
+    miss = [x for x in ins if x.lower() not in wave]
+    if miss:
+        S.die("--wave misses input(s): " + " ".join(miss))
+    clk = {k: float(w[3:]) for k, w in wave.items() if w.startswith("clk")}
+    if any(p <= 2 * a.slew / 1000 for p in clk.values()):
+        S.die("the clk period is too short for --slew")
+    stop = a.stop or max([len(w) * a.bit for k, w in wave.items() if k not in clk] + [4 * p for p in clk.values()])
+    net = S.pick_netlist(conf, a.view, a.netlist)
+    ports, lib, wd = S.subckt_ports(net, conf["TOP"]), S.model_lib(), S.workdir(conf, "tran", a.view)
+    node, sl, sig = S.pin_nodes(conf, ports, ins, outs), a.slew / 1000, ins + outs
+
+    def src(x, v):
+        w = wave[x.lower()]
+        if x.lower() in clk:
+            p = clk[x.lower()]
+            return "pulse(0 %g %gn %gn %gn %.9gn %gn)" % (v, p / 2, sl, sl, p / 2 - sl - 1e-6, p)
+        pts = ["0 %g" % (v * int(w[0]))]
+        for k in range(1, len(w)):
+            if w[k] != w[k - 1]:
+                pts += ["%gn %g" % (k * a.bit, v * int(w[k - 1])), "%gn %g" % (k * a.bit + sl, v * int(w[k]))]
+        return "pwl(%s)" % " ".join(pts)
+
+    def one(c, v, t):
+        tag, dt = "%s_%gV_%gC" % (c, v, t), S.detail(wd)
+        d = ["* waveforms of %s" % conf["TOP"], ".lib %s %s" % (lib, c), ".include %s" % net, ".temp %g" % t, "Vsup n_vdd 0 %g" % v,
+             S.dut_line("Xdut", ports, node, conf["TOP"])]
+        d += ["Vi%d %s 0 %s" % (k, node[x.lower()], src(x, v)) for k, x in enumerate(ins)]
+        d += ["Cl%d %s 0 %gf" % (k, node[y.lower()], a.load) for k, y in enumerate(outs)]
+        vec = " ".join("v(%s)" % node[x.lower()] for x in sig)
+        d += [".tran %gp %gn 0 %gp" % (a.step, stop, a.step), ".control", "run", "write %s.raw %s" % (tag, vec), "wrdata %s.txt %s" % (tag, vec),
+              "meas tran i_avg AVG i(vsup) FROM=0 TO=%gn" % stop, "let p_avg = -i_avg*%g" % v, "print p_avg"]
+        for y in outs:
+            n = node[y.lower()]
+            d += ["meas tran vmax_%s MAX v(%s)" % (y, n), "meas tran vmin_%s MIN v(%s)" % (y, n),
+                  "meas tran trise1_%s TRIG v(%s) VAL=%g RISE=1 TARG v(%s) VAL=%g RISE=1" % (y, n, .1 * v, n, .9 * v),
+                  "meas tran tfall1_%s TRIG v(%s) VAL=%g FALL=1 TARG v(%s) VAL=%g FALL=1" % (y, n, .9 * v, n, .1 * v)]
+        f = os.path.join(dt, tag + ".txt")
+        if os.path.exists(f):
+            os.remove(f)
+        q = S.run_ngspice("\n".join(d + [".endc", ".end"]) + "\n", tag, dt)
+        try:
+            rows = [[float(w) for w in l.split()] for l in open(f) if l.strip()]
+        except (OSError, ValueError):
+            rows = []
+        os.path.exists(f) and os.remove(f)
+        return q, rows
+
+    pts = S.points(*S.pvt_lists(a, False))
+    S.start_log(wd, "tran", conf, net)
+    print("Inputs: %s | bit %g ns, edge %g ps, load %g fF, length %g ns" % (", ".join("%s=%s" % (x, wave[x.lower()]) for x in ins), a.bit, a.slew, a.load, stop), flush=True)
+    res, fail = S.run_all(one, pts, a.jobs), 0
+    with open(os.path.join(wd, "tran.csv"), "w", newline="") as fh:
+        w = csv.writer(fh); w.writerow(["corner", "vdd", "temp", "out", "edge", "t50_ns", "from_input", "delay_ps", "t_rise_fall_ps"])
+        for (c, v, t), (q, rows) in zip(pts, res):
+            print("\n%s  %.2f V  %g C   average power: %s uW" % (c, v, t, "%.4g" % (q["p_avg"] * 1e6) if "p_avg" in q else "ERROR"))
+            if len(rows) < 3:
+                print("  ERROR: simulation failed, see details/"); fail += 1; continue
+            tm = [r[0] for r in rows]
+            col = {x: [r[2 * k + 1] for r in rows] for k, x in enumerate(sig)}
+            ie = sorted((e[1], x) for x in ins for e in edges(tm, col[x], v))
+            print("  %-10s %-6s %12s   %-18s %12s %20s" % ("output", "edge", "t50 (ns)", "caused by", "delay (ps)", "rise/fall 10-90 (ps)"))
+            for y in outs:
+                ev = edges(tm, col[y], v)
+                if not ev:
+                    print("  %-10s does not switch: %.3f V to %.3f V" % (y, min(col[y]), max(col[y])))
+                for kind, t50, rf in ev:
+                    near = [e for e in ie if e[0] <= t50]
+                    who = "+".join(x for tt, x in near if near[-1][0] - tt < 1e-12) if near else "-"
+                    dl = (t50 - near[-1][0]) * 1e12 if near else None
+                    w.writerow([c, v, t, y, kind, t50 * 1e9, who, "" if dl is None else dl, "" if rf is None else rf * 1e12])
+                    print("  %-10s %-6s %12.4f   %-18s %12s %20s" % (y, kind, t50 * 1e9, who, "-" if dl is None else "%.2f" % dl, "incomplete swing" if rf is None else "%.2f" % (rf * 1e12)))
+    print("\nDelay is measured from the latest earlier input edge (50% to 50%).")
+    ok = [p for p, (q, rows) in zip(pts, res) if len(rows) > 2]
+    if ok:
+        step = 1.25 * max(p[1] for p in ok)
+        ch = [("tran_waves", " ".join("tran1.v(%s)+%g" % (node[x.lower()], step * (len(sig) - 1 - k)) for k, x in enumerate(sig)),
+               "%s: from top to bottom %s  (%s %gV %gC)" % ((conf["TOP"], " ".join(sig)) + ok[0]), "s", "V (signals shifted by %g V)" % step, "")]
+        if len(ok) > 1:
+            key = " ".join("tran%d=%s/%g/%g" % ((k + 1,) + p) for k, p in enumerate(ok[:8]))
+            ch += [("tran_%s" % y.lower(), " ".join("tran%d.v(%s)" % (k + 1, node[y.lower()]) for k in range(min(8, len(ok)))), "%s: %s, %s" % (conf["TOP"], y, key), "s", "V", "") for y in outs]
+        S.ng_charts(wd, "tran", ["details/%s_%gV_%gC.raw" % p for p in ok[:8]], ch)
+    S.log_ngspice(wd, ["%s_%gV_%gC" % p for p in pts])
+    sys.exit(1 if fail else 0)
+
+
+main()

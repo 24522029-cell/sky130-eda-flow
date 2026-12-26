@@ -90,54 +90,17 @@ bash tests/run_pcell_tests.sh --drc
 
 ---
 
-## 5. Sử dụng
+## 5. Bắt đầu thiết kế
 
-### 5.1. Mở KLayout với công nghệ sky130
+Repo không kèm mạch làm sẵn. Bạn tự thiết kế cell của mình theo [HUONG_DAN_THIET_KE.md](HUONG_DAN_THIET_KE.md):
 ```bash
-bash tools/klayout_gui_diag.sh run xcb designs/fa_tg/fa_tg_xs.gds
+new_cell MYCELL "A B" "Y"      # tạo thư mục designs/MYCELL với các file mẫu
 ```
-Tương đương `klayout -e -n sky130 <file.gds>`. Trong menu **Libraries** có hai thư viện:
-- **SKY130_FA**: nfet/pfet 1.8 V, bản lvt, hvt và 5 V.
-- **SKY130_VIA**: mcon, via, via2, via3, via4, licon, via_stack.
 
-Cách chèn PCell: trong KLayout bấm nút **Instance** trên thanh công cụ (nhấn `F3` nếu chưa thấy bảng tùy chọn), chọn Library, chọn PCell, nhập tham số (W, L, số finger...).
-
-### 5.2. Kiểm tra một cell (DRC, LVS, mô phỏng)
+Lệnh tắt cho người bảo trì repo:
 ```bash
-check_cell -f designs/inv/INV.conf
-check_all designs/inv
-check_all designs/fa_tg
-```
-Các bước chạy: KLayout DRC → KLayout LVS → magic DRC và trích xuất → netgen LVS → ngspice trước layout → ngspice sau layout.
-Kết quả nằm ở `ket_qua/<tên-conf>/summary.txt`.
-
-### 5.3. Kiểm tra cell của bạn
-1. Chép `templates/MAU.conf.txt` thành `designs/<cell>/<CELL>.conf`.
-2. Sửa các dòng sau (đường dẫn tính từ thư mục chứa file `.conf`):
-   ```
-   GDS=cell.gds
-   TOP=TEN_CELL_TOP
-   SCH=cell_sch.spice
-   TB=tb_cell.spice
-   CORNER=tt
-   ```
-3. Chạy `check_cell -f designs/<cell>/<CELL>.conf`.
-
-### 5.4. Sinh lại layout Full Adder (Transmission Gate)
-`gen_fa.py` cần module `klayout` của Python (cài trong môi trường riêng):
-```bash
-python3 -m venv ~/venv-klayout && ~/venv-klayout/bin/pip install "klayout>=0.30,<0.31"
-cd designs/fa_tg
-~/venv-klayout/bin/python gen_fa.py ../../klayout/src/sky130_fa_pcells.py out
-```
-Script xuất `tg.gds`, `inv.gds` và `fa_tg_xs.gds` vào thư mục `out/`.
-
-### 5.5. Lệnh tắt (Makefile)
-```bash
-make install      # cài đầy đủ
-make verify       # kiểm tra
+make verify       # kiểm tra bản cài
 make test-drc     # test PCell kèm DRC
-make check        # chạy check_all cho inv và fa_tg
 make snapshot     # ghi lại phiên bản tool đang dùng
 ```
 
@@ -146,15 +109,15 @@ make snapshot     # ghi lại phiên bản tool đang dùng
 ## 6. Cấu trúc repo
 
 ```
-install/    bộ cài theo module (apt, magic, netgen, xschem, pdk, env, klayout, ...)
+install/    bộ cài theo module; versions.env chốt phiên bản
 env/        sky130.env: nạp PDK_ROOT, KLAYOUT_PATH, PATH
+flow/       new_cell, netlist, check_cell, check_all, sim, sim_logic, sim_tran, sim_dc, sim_ratio, sim_pvt
 klayout/    thư viện PCell SKY130_FA và SKY130_VIA
-flow/       netlist, check_cell, check_all
-designs/    inv, fa_tg: GDS, netlist, testbench, .conf
-templates/  MAU.conf.txt
-tests/      test PCell, test hình học, test ngspice
+templates/  file mẫu mà new_cell dùng
+designs/    chỗ làm việc của bạn, git bỏ qua nội dung bên trong
+tests/      tự kiểm tra bản cài và PCell
 tools/      snapshot_versions.sh, klayout_gui_diag.sh, build_lym.py
-docs/       tài liệu chi tiết
+docs/       tài liệu
 ```
 
 ---
@@ -165,7 +128,7 @@ docs/       tài liệu chi tiết
 |---|---|---|
 | Build netgen/magic báo lỗi về `bool` hoặc prototype | GCC mặc định chuẩn C23 | Đã xử lý bằng `gcc -std=gnu17` trong `install/lib.sh`; cài lại module bằng `FORCE=1` |
 | KLayout: bảng Cells/Layers nổi, không bấm được | File `~/.klayout/klayoutrc` cũ | `bash tools/klayout_gui_diag.sh reset` rồi `run xcb` |
-| KLayout mở lên nhưng khung vẽ trống | Mở nhầm file GDS rỗng | Mở `designs/fa_tg/fa_tg_xs.gds`; kiểm tra bằng `klayout_gui_diag.sh info <file.gds>` |
+| KLayout mở lên nhưng khung vẽ trống | Chưa hiện tầng phân cấp, hoặc file GDS rỗng | Nhấn `*` rồi `F2`; kiểm tra bằng `klayout_gui_diag.sh info <file.gds>` |
 | Thanh công cụ ghi `(Default)`, không có thư viện sky130 | Mở KLayout không kèm công nghệ | Mở bằng `klayout -e -n sky130` |
 | Không thấy SKY130_FA / SKY130_VIA | Chưa nạp `KLAYOUT_PATH` | `source env/sky130.env`, kiểm tra `echo $KLAYOUT_PATH` |
 | Không thấy PCell Mabrains | Thiếu gdsfactory (bị bỏ qua im lặng) | `install_eda.sh --only klayout_conda` |

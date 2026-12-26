@@ -1,0 +1,88 @@
+#!/usr/bin/env python3
+"""Check the logic function of a cell against its truth table.
+
+  sim_logic CELL.conf                 at tt, 1.8 V, 27 C
+  sim_logic CELL.conf --pvt           at all 45 PVT combinations
+  sim_logic CELL.conf --view rc       post-layout netlist (run check_cell first)
+
+The truth table is the LOGIC= file of the .conf. Format:
+  <inputs> | <outputs>
+  0 1 | 1        (0, 1; use - in an output column to skip the check)
+"""
+import argparse, os, re, sys
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "lib"))
+import simlib as S
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("conf")
+    ap.add_argument("--pvt", action="store_true", help="5 corners x 3 voltages x 3 temperatures")
+    ap.add_argument("--period", type=float, default=10.0, help="time per row (ns), default 10")
+    ap.add_argument("--load", type=float, default=10.0, help="load on each output (fF), default 10")
+    ap.add_argument("--slew", type=float, default=100.0, help="input edge time (ps), default 100")
+    S.add_pvt_args(ap, False)
+    a = ap.parse_args()
+    conf = S.load(a.conf)
+    if a.period <= 0 or a.slew <= 0 or a.slew / 1000 > a.period / 2:
+        S.die("--period must be > 0 and --slew at most half of --period")
+    ins, outs, tab = S.read_table(conf.get("LOGIC"))
+    net = S.pick_netlist(conf, a.view, a.netlist)
+    ports = S.subckt_ports(net, conf["TOP"])
+    node = S.pin_nodes(conf, ports, ins, outs)
+    lib, T, n = S.model_lib(), a.period, len(tab)
+    wd = S.workdir(conf, "logic", a.view)
+
+    def one(c, v, t):
+        d = ["* logic check of %s" % conf["TOP"], ".lib %s %s" % (lib, c), ".include %s" % net, ".temp %g" % t]
+        d += ["Vsup n_vdd 0 %g" % v, "Xdut %s %s" % (" ".join(node[p.lower()] for p in ports), conf["TOP"])]
+        for k, x in enumerate(ins):
+            pts = ["0 %g" % (v * int(tab[0][0][k]))]
+            for r in range(1, n):
+                p, q = int(tab[r - 1][0][k]), int(tab[r][0][k])
+                if p != q:
+                    pts += ["%gn %g" % (r * T, v * p), "%gn %g" % (r * T + a.slew / 1000, v * q)]
+            d.append("Vi%d n_%s 0 pwl(%s)" % (k, x.lower(), " ".join(pts)))
+        d += ["Cl%d n_%s 0 %gf" % (k, y.lower(), a.load) for k, y in enumerate(outs)]
+        d += [".tran 20p %gn" % (n * T), ".control", "run"]
+        d.append("write %s_%gV_%gC.raw " % (c, v, t) + " ".join("v(n_%s)" % x.lower() for x in ins + outs))
+        for r in range(n):
+            for k, y in enumerate(outs):
+                d.append("meas tran r%d_%d FIND v(n_%s) AT=%gn" % (r, k, y.lower(), (r + 0.95) * T))
+        d += [".endc", ".end"]
+        return S.run_ngspice("\n".join(d) + "\n", "%s_%gV_%gC" % (c, v, t), S.detail(wd))
+
+    c, v, t = S.pvt_lists(a, a.pvt)
+    pts = S.points(c, v, t)
+    S.start_log(wd, "logic", conf, net)
+    res = S.run_all(one, pts, a.jobs)
+    bad_pts, bad_at = 0, None
+    for (c, v, t), r in zip(pts, res):
+        lines, bad = [], 0
+        for i, (iv, ov) in enumerate(tab):
+            got, volt, ok = [], [], True
+            for k, e in enumerate(ov):
+                x = r.get("r%d_%d" % (i, k))
+                g = "?" if x is None else "1" if x >= 0.9 * v else "0" if x <= 0.1 * v else "X"
+                got.append(g); volt.append("-" if x is None else "%.3f" % x)
+                ok &= x is not None and (e == "-" or e == g)
+            bad += not ok
+            lines.append("  %-14s expected %-6s measured %-6s %-22s %s" % (" ".join(iv), " ".join(ov), " ".join(got), " ".join(volt) + " V", "PASS" if ok else "FAIL"))
+        bad_pts += bad > 0
+        bad_at = bad_at or ((c, v, t) if bad else None)
+        print("%s  %-3s %.2f V %4g C: %d/%d rows correct" % ("FAIL" if bad else "PASS", c, v, t, n - bad, n))
+        if bad or len(pts) == 1:
+            print("  " + " ".join(ins) + " | " + " ".join(outs)); print("\n".join(lines))
+    print("\nTOTAL: %s (%d/%d conditions passed). X = level between 10%% and 90%% of VDD, ? = simulation failed." % ("FAIL" if bad_pts else "PASS", len(pts) - bad_pts, len(pts)))
+    # draw the first failing condition, otherwise the nominal one
+    show = bad_at if bad_at else min(pts, key=lambda p: (p[0] != "tt", abs(p[1] - 1.8), abs(p[2] - 27)))
+    sig, step = ins + outs, 1.25 * show[1]
+    expr = " ".join("v(n_%s)+%g" % (x.lower(), step * (len(sig) - 1 - k)) for k, x in enumerate(sig))
+    S.ng_charts(wd, "logic", ["details/%s_%gV_%gC.raw" % show], [
+        ("logic_waves", expr, "%s: from top to bottom %s  (%s %gV %gC)" % ((conf["TOP"], " ".join(sig)) + show), "s", "V (signals shifted by %g V)" % step, "")])
+    S.log_ngspice(wd, ["%s_%gV_%gC" % p for p in pts])
+    S.log_only("\nr<row>_<output>: output voltage at the end of each truth-table row, both counted from 0.")
+    sys.exit(1 if bad_pts else 0)
+
+
+main()

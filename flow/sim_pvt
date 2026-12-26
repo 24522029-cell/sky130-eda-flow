@@ -1,0 +1,108 @@
+#!/usr/bin/env python3
+"""Run the testbench of a cell over PVT corners and tabulate the results.
+
+  sim_pvt CELL.conf                          5 corners x 3 voltages x 3 temperatures = 45 runs
+  sim_pvt CELL.conf -c tt,ss -v 1.8 -t=-40,125
+  sim_pvt CELL.conf --view rc                post-layout netlist (run check_cell first)
+
+The testbench is the TB= file of the .conf. It needs a '.param SUP=...' line, no .lib/.include/.temp,
+and must print its results as 'name = value' (meas or print).
+"""
+import argparse, csv, os, re, sys
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "lib"))
+import simlib as S
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("conf")
+    ap.add_argument("-m", "--measure", help="only report these, e.g. tpd,pavg,pdp")
+    ap.add_argument("-p", "--param", help="change .param lines of the testbench, e.g. CLOAD=20f,THALF=10n")
+    S.add_pvt_args(ap, True)
+    a = ap.parse_args()
+    conf = S.load(a.conf)
+    if not conf.get("TB") or not os.path.isfile(conf["TB"]):
+        S.die("testbench not found (TB= in the .conf)")
+    tb = open(conf["TB"], encoding="utf-8").read()
+    if not re.search(r"^\s*\.param\s+SUP\s*=", tb, re.M | re.I):
+        S.die("the testbench needs a '.param SUP=1.8' line so that the supply can be changed")
+    for x in (a.param or "").split(","):
+        if x.strip():
+            k, _, val = (w.strip() for w in x.partition("="))
+            if k.upper() == "SUP" or not re.fullmatch(r"[-+0-9.eE]+[a-zA-Z]*", val):
+                S.die("--param is not valid: %s (use -v for the supply)" % x)
+            tb, n = re.subn(r"^(\s*\.param\s+%s\s*=\s*)\S+" % re.escape(k), lambda m: m.group(1) + val, tb, flags=re.M | re.I)
+            if not n:
+                S.die("the testbench has no .param " + k)
+    tb = re.sub(r"^\s*\.(lib|include|temp)\b.*$", "", tb, flags=re.M | re.I)
+    tb = re.sub(r"^\s*(hardcopy|plot|wrdata)\b.*$", "", tb, flags=re.M | re.I)
+    net = S.pick_netlist(conf, a.view, a.netlist)
+    S.subckt_ports(net, conf["TOP"])
+    lib, wd = S.model_lib(), S.workdir(conf, "pvt", a.view)
+
+    def one(c, v, t):
+        tag = "%s_%gV_%gC" % (c, v, t)
+        body = re.sub(r"^(\s*\.param\s+SUP\s*=\s*)\S+", r"\g<1>%g" % v, tb, flags=re.M | re.I).replace("RUNNAME", tag)
+        return S.run_ngspice("* PVT %s\n.lib %s %s\n.include %s\n.temp %g\n%s" % (conf["TOP"], lib, c, net, t, body), tag, S.detail(wd))
+
+    pts = S.points(*S.pvt_lists(a, True))
+    S.start_log(wd, "pvt", conf, net)
+    print("Running %d condition(s), %d job(s)..." % (len(pts), a.jobs), flush=True)
+    res = S.run_all(one, pts, a.jobs)
+    drop = {"index", "temp", "tnom", "r1", "r2", "f2"}      # r1 r2 f2: time marks
+    # everything the testbench wants to measure: report ERROR when one is missing instead of dropping it
+    code = "\n".join(l for l in tb.splitlines() if not l.lstrip().startswith("*"))
+    keys = [m.lower() for m in re.findall(r"^\s*\.?meas(?:ure)?\s+\w+\s+(\w+)", code, re.M | re.I)]
+    for l in re.findall(r"^\s*print\s+(.*)$", code, re.M | re.I):
+        keys += [w.lower() for w in l.split() if re.fullmatch(r"[A-Za-z_]\w*", w)]
+    keys = [k for k in dict.fromkeys(keys) if k not in drop]
+    for r in res:
+        keys += [k for k in r if k not in keys and k not in drop]
+    if a.measure:
+        keys = [k.strip().lower() for k in a.measure.split(",")]
+    if not keys:
+        S.die("nothing was measured, see the logs in " + wd)
+    out = os.path.join(wd, "pvt.csv")
+    with open(out, "w", newline="") as f:
+        w = csv.writer(f); w.writerow(["corner", "vdd", "temp"] + keys)
+        for (c, v, t), r in zip(pts, res):
+            w.writerow([c, v, t] + [r.get(k, "") for k in keys])
+    print("%-4s %5s %5s " % ("proc", "VDD", "T") + "".join("%12s" % k for k in keys))
+    fail = 0
+    for (c, v, t), r in zip(pts, res):
+        miss = any(k not in r for k in keys); fail += miss
+        print("%-4s %5.2f %5g " % (c, v, t) + "".join("%12s" % ("%.4g" % r[k] if k in r else "ERROR") for k in keys))
+    print("\n%-12s %12s %-20s %12s %-20s" % ("measure", "min", "at", "max", "at"))
+    for k in keys:
+        x = [(r[k], "%s %.2fV %gC" % p) for p, r in zip(pts, res) if k in r]
+        if x:
+            print("%-12s %12.4g %-20s %12.4g %-20s" % ((k,) + min(x) + max(x)))
+    print("\nFull table: " + out)
+    # charts: every measure vs temperature (nominal VDD) and vs VDD (nominal temperature), one curve per corner
+    cs, vs, ts = (list(dict.fromkeys(p[k] for p in pts)) for k in range(3))
+    vm, tm = min(vs, key=lambda x: abs(x - 1.8)), min(ts, key=lambda x: abs(x - 27))
+    by, charts, plots, loads = dict(zip(pts, res)), [], [], []
+    good = [k for k in keys if k != "iavg" and all(k in r for r in res)]
+    for axis, xs, at, lab, note in (("t", sorted(ts), lambda c, x: (c, vm, x), "Temperature [C]", "VDD = %g V" % vm), ("vdd", sorted(vs), lambda c, x: (c, x, tm), "VDD [V]", "%g C" % tm)):
+        if len(xs) > 1 and good:
+            plots.append((axis, ["%s_%s" % (k, c) for k in good for c in cs], [[x] + [by[at(c, x)][k] for k in good for c in cs] for x in xs]))
+            charts += [("pvt_%s_vs_%s" % (k, axis), " ".join("dc%d.%s_%s" % (len(plots), k, c) for c in cs), "%s: %s, %s" % (conf["TOP"], k, note), lab, k + (" [J]" if k == "pdp" else " [W]" if k == "pavg" else " [s]" if k.startswith("t") else ""), "") for k in good]
+    if plots:
+        S.write_raw(os.path.join(S.detail(wd), "pvt_plot.raw"), plots); loads.append("details/pvt_plot.raw")
+    m = re.search(r"^\s*write\s+(\S*RUNNAME\S*)\s+(.+)$", tb, re.M | re.I)
+    if m:
+        w = [(c, m.group(1).replace("RUNNAME", "%s_%gV_%gC" % (c, vm, tm))) for c in cs]
+        w = [x for x in w if os.path.isfile(os.path.join(wd, "details", x[1]))]
+        if w:
+            n0 = len(plots) + 1      # ngspice numbers loaded plots consecutively: dc1 dc2 tran3 ...
+            loads += ["details/" + x[1] for x in w]
+            charts.insert(0, ("pvt_waves", " ".join("tran%d.%s" % (k + n0, e) for k in range(len(w)) for e in m.group(2).split()), "%s: waveforms (%s), %g V, %g C" % (conf["TOP"], " ".join("tran%d=%s" % (k + n0, x[0]) for k, x in enumerate(w)), vm, tm), "s", "V", ""))
+    if charts:
+        S.ng_charts(wd, "pvt", loads, charts)
+    S.log_ngspice(wd, ["%s_%gV_%gC" % p for p in pts])
+    if fail:
+        print("ERROR: %d condition(s) with missing results, see the .log file in the same folder" % fail)
+    sys.exit(1 if fail else 0)
+
+
+main()

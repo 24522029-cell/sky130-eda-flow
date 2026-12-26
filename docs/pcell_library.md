@@ -6,7 +6,7 @@ Both libraries are pure pya (no gdsfactory). They load automatically when `KLAYO
 ## SKY130_FA  (devices)
 | PCell | Notes |
 |---|---|
-| nfet_01v8, pfet_01v8 | 1.8 V, verified DRC/LVS clean in the FA flow |
+| nfet_01v8, pfet_01v8 | 1.8 V, DRC and LVS clean in KLayout and magic/netgen |
 | nfet_01v8_lvt, pfet_01v8_lvt | + `lvtn` 125/44 marker, 0.18 um margin around diff; pfet_lvt needs L >= 0.35 um (not enforced) |
 | pfet_01v8_hvt | + `hvtp` 78/44 marker |
 | nfet_g5v0d10v5, pfet_g5v0d10v5 | + `hvi` 75/20 marker (0.33 um around everything), L >= 0.5 um; nfet: keep `tap` = none (diff/tap.15b); pfet nwell enclosure 0.43 um |

@@ -1,0 +1,87 @@
+#!/usr/bin/env python3
+"""DC simulation: sweep one input from 0 to VDD, draw Vout(Vin), report switching threshold and noise margins.
+
+  sim_dc CELL.conf                        first input -> first output, tt, 1.8 V, 27 C
+  sim_dc CELL.conf --in B --out Y --set A=1
+  sim_dc CELL.conf --pvt                  45 conditions
+  sim_dc CELL.conf -c tt,sf,fs            several corners in one chart
+  sim_dc CELL.conf --view rc              post-layout netlist
+
+The level of the other inputs comes from the truth table, or from --set.
+"""
+import argparse, csv, os, sys
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "lib"))
+import simlib as S
+
+COLS = ["vm", "vil", "vih", "vol", "voh", "nml", "nmh", "gain"]
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("conf")
+    ap.add_argument("--in", dest="pin", help="input to sweep")
+    ap.add_argument("--out", dest="pout", help="output to measure")
+    ap.add_argument("--set", dest="side", help="level of the other inputs, e.g. B=1,C=0")
+    ap.add_argument("--pvt", action="store_true", help="5 corners x 3 voltages x 3 temperatures")
+    ap.add_argument("--step", type=float, default=5, help="sweep step (mV), default 5")
+    S.add_pvt_args(ap, False)
+    a = ap.parse_args()
+    conf = S.load(a.conf)
+    if not 0.1 <= a.step <= 50:
+        S.die("--step must be between 0.1 and 50 mV")
+    ins, outs, i, o, side = S.choose_path(conf, a.pin, a.pout, a.side)
+    net = S.pick_netlist(conf, a.view, a.netlist)
+    ports, lib, wd = S.subckt_ports(net, conf["TOP"]), S.model_lib(), S.workdir(conf, "dc", a.view)
+    node = S.pin_nodes(conf, ports, ins, outs)
+
+    def one(c, v, t):
+        tag = "%s_%gV_%gC" % (c, v, t)
+        d = ["* DC %s" % conf["TOP"], ".lib %s %s" % (lib, c), ".include %s" % net, ".temp %g" % t, "Vsup n_vdd 0 %g" % v,
+             "Vin %s 0 0" % node[i.lower()], S.dut_line("Xdut", ports, node, conf["TOP"])]
+        d += ["Vs%d %s 0 %g" % (k, node[x.lower()], v * q) for k, (x, q) in enumerate(side.items())]
+        d += [".control", "dc Vin 0 %g %g" % (v, a.step / 1000), "wrdata %s.txt v(%s)" % (tag, node[o.lower()]),
+              "let vin = v(%s)" % node[i.lower()], "let vout = v(%s)" % node[o.lower()], "let gain = abs(deriv(vout))",
+              "* vm_inv: Vout = Vin (inverting cell). vm_noninv: Vout = VDD/2 (non-inverting cell)",
+              "meas dc vm_inv WHEN vout=vin", "meas dc vm_noninv WHEN vout=%g" % (v / 2),
+              "meas dc vil WHEN gain=1 CROSS=1", "meas dc vih WHEN gain=1 CROSS=LAST",
+              "meas dc voh MAX vout", "meas dc vol MIN vout", "meas dc gain_max MAX gain", ".endc", ".end"]
+        f = os.path.join(S.detail(wd), tag + ".txt")
+        if os.path.exists(f):
+            os.remove(f)
+        S.run_ngspice("\n".join(d) + "\n", tag, S.detail(wd))
+        xy = S.read_xy(f)
+        return xy, S.vtc_metrics(xy, v)
+
+    pts = S.points(*S.pvt_lists(a, a.pvt))
+    S.start_log(wd, "dc", conf, net)
+    print("%s: sweep %s, measure %s%s" % (conf["TOP"], i, o, "".join(", %s=%d" % x for x in side.items())), flush=True)
+    res = S.run_all(one, pts, a.jobs)
+    print("\n%-4s %5s %5s " % ("proc", "VDD", "T") + "".join("%9s" % k.upper() for k in COLS) + "%9s" % "VM/VDD")
+    fail = 0
+    with open(os.path.join(wd, "dc.csv"), "w", newline="") as f:
+        w = csv.writer(f); w.writerow(["corner", "vdd", "temp"] + COLS)
+        for (c, v, t), (xy, m) in zip(pts, res):
+            fail += m.get("vm") is None
+            w.writerow([c, v, t] + [m.get(k, "") if m.get(k) is not None else "" for k in COLS])
+            print("%-4s %5.2f %5g " % (c, v, t) + "".join("%9s" % ("%.3f" % m[k] if m.get(k) is not None else "-") for k in COLS)
+                  + "%9s" % ("%.3f" % (m["vm"] / v) if m.get("vm") is not None else "ERROR"))
+    print("\nVM: switching threshold. NML, NMH: low and high noise margin. Unit: V.")
+    plots, names = [], []
+    for (c, v, t), (xy, m) in zip(pts, res):
+        if len(xy) > 2:
+            n = ("%s_%gv_%gc" % (c, v, t)).replace(".", "p").replace("-", "m")
+            g = [abs((xy[min(k + 1, len(xy) - 1)][1] - xy[max(k - 1, 0)][1]) / (xy[min(k + 1, len(xy) - 1)][0] - xy[max(k - 1, 0)][0])) for k in range(len(xy))]
+            plots.append(("vin", [n, "vin_" + n, "g_" + n], [[p[0], p[1], p[0], q] for p, q in zip(xy, g)])); names.append(n)
+    if plots:
+        S.write_raw(os.path.join(S.detail(wd), "dc_plot.raw"), plots)
+        top = max(range(len(names)), key=lambda k: plots[k][2][-1][0])
+        S.ng_charts(wd, "dc", ["details/dc_plot.raw"], [
+            ("dc_vtc", " ".join("dc%d.%s" % (k + 1, n) for k, n in enumerate(names)) + " dc%d.vin_%s" % (top + 1, names[top]), "%s: Vout(Vin)" % conf["TOP"], "V(%s) [V]" % i, "V(%s) [V]" % o, ""),
+            ("dc_gain", " ".join("dc%d.g_%s" % (k + 1, n) for k, n in enumerate(names)), "%s: gain |dVout/dVin|" % conf["TOP"], "V(%s) [V]" % i, "V/V", "")])
+    S.log_ngspice(wd, ["%s_%gV_%gC" % p for p in pts])
+    if fail:
+        print("ERROR: no VM at %d condition(s). %s may not follow %s: check --set, or the .log file" % (fail, o, i))
+    sys.exit(1 if fail else 0)
+
+
+main()
