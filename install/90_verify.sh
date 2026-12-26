@@ -15,6 +15,8 @@ chk "netgen binary" have netgen
 chk "xschem binary" have xschem
 log "ngspice + sky130 smoke (inverter)"
 if bash "$FLOW_ROOT/tests/ngspice_smoke.sh"; then log "OK   ngspice smoke"; else warn "FAIL ngspice smoke"; rc=1; fi
+log "xschem + sky130 symbols"
+if bash "$FLOW_ROOT/flow/netlist" "$FLOW_ROOT/designs/inv/INV.sch" /tmp/eda_verify_INV.spice; then log "OK   xschem netlist"; else warn "FAIL xschem netlist"; rc=1; fi
 log "PCell smoke test (klayout -b)"
 export DISPLAY="${DISPLAY:-:0}"
 if klayout -b -r "$FLOW_ROOT/tests/klayout_pcell_smoke.py" -rd out="$EDA_ROOT/smoke"; then log "OK   PCell smoke"; else warn "FAIL PCell smoke"; rc=1; fi

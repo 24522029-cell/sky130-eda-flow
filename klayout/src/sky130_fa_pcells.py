@@ -16,6 +16,7 @@ LAYERS = {
     "nwell": (64, 20), "diff": (65, 20), "tap": (65, 44), "poly": (66, 20),
     "licon": (66, 44), "npc": (95, 20), "li": (67, 20), "mcon": (67, 44),
     "met1": (68, 20), "nsdm": (93, 44), "psdm": (94, 20),
+    "lvtn": (125, 44), "hvtp": (78, 44), "hvi": (75, 20),
 }
 
 GRID = 5
@@ -63,6 +64,10 @@ def _co_array(y0, y1, size, space):
 class _Fet(pya.PCellDeclarationHelper):
     IS_P = False
     MODEL = ""
+    MIN_W = 0.42
+    MIN_L = 0.15
+    MARKERS = ()          # (layer, "dev" = around diff / "all" = around everything, margin nm)
+    NWELL_ENC_HV = 0      # larger nwell enclosure for 5 V devices (0 = default)
 
     def __init__(self):
         super(_Fet, self).__init__()
@@ -84,10 +89,10 @@ class _Fet(pya.PCellDeclarationHelper):
         return "%s W=%.3g L=%.3g nf=%d" % (self.MODEL, self.w, self.l, self.nf)
 
     def coerce_parameters_impl(self):
-        if self.w < 0.42:
-            self.w = 0.42
-        if self.l < 0.15:
-            self.l = 0.15
+        if self.w < self.MIN_W:
+            self.w = self.MIN_W
+        if self.l < self.MIN_L:
+            self.l = self.MIN_L
         if self.nf < 1:
             self.nf = 1
         self.w = _um2nm(self.w) / 1000.0
@@ -95,6 +100,16 @@ class _Fet(pya.PCellDeclarationHelper):
 
     def can_create_from_shape_impl(self):
         return False
+
+    def _markers(self, box, sc):
+        if not self.MARKERS:
+            return
+        ly = self.layout
+        db = self.cell.bbox_per_layer(ly.layer(pya.LayerInfo(*LAYERS["diff"])))
+        ab = self.cell.bbox()
+        for name, mode, m in self.MARKERS:
+            b = db if mode == "dev" else ab
+            box(name, b.left / sc - m, b.bottom / sc - m, b.right / sc + m, b.top / sc + m)
 
     def produce_impl(self):
         ly = self.layout
@@ -107,8 +122,8 @@ class _Fet(pya.PCellDeclarationHelper):
             cell.shapes(li).insert(pya.Box(int(round(min(x0, x1) * sc)), int(round(min(y0, y1) * sc)),
                                            int(round(max(x0, x1) * sc)), int(round(max(y0, y1) * sc))))
 
-        w = _um2nm(max(self.w, 0.42))
-        l = _um2nm(max(self.l, 0.15))
+        w = _um2nm(max(self.w, self.MIN_W))
+        l = _um2nm(max(self.l, self.MIN_L))
         nf = max(1, int(self.nf))
         sd_end = CO_GATE + CO + DIFF_ENC_CO_E     # 285
         sd_mid = CO_GATE + CO + CO_GATE           # 280
@@ -192,14 +207,17 @@ class _Fet(pya.PCellDeclarationHelper):
 
         # ---- nwell cho pfet ----
         if self.IS_P:
-            nx0 = (min(taps) if taps and min(taps) < 0 else 0) - NWELL_ENC
-            nx1 = (max(taps) + tap_w if taps and max(taps) > 0 else dx1) + NWELL_ENC
-            ny0, ny1 = -NWELL_ENC, w + NWELL_ENC
+            _ne = self.NWELL_ENC_HV or NWELL_ENC
+            nx0 = (min(taps) if taps and min(taps) < 0 else 0) - _ne
+            nx1 = (max(taps) + tap_w if taps and max(taps) > 0 else dx1) + _ne
+            ny0, ny1 = -_ne, w + _ne
             if ny1 - ny0 < NWELL_MIN_W:
                 d = _snap((NWELL_MIN_W - (ny1 - ny0)) // 2 + GRID)
                 ny0 -= d
                 ny1 += d
             box("nwell", nx0, ny0, nx1, ny1)
+
+        self._markers(box, sc)
 
         # ---- gate contact phia duoi: lat doi xung qua truc giua diff ----
         if gate_mode == 2:
@@ -216,6 +234,41 @@ class nfet_01v8(_Fet):
 class pfet_01v8(_Fet):
     IS_P = True
     MODEL = "pfet_01v8"
+
+
+# Variants recognised by the PDK LVS deck through marker layers:
+#   *_lvt : lvtn (125/44)      pfet_01v8_hvt : hvtp (78/44)      *_g5v0d10v5 : hvi (75/20), L >= 0.5
+class nfet_01v8_lvt(_Fet):
+    IS_P = False
+    MODEL = "nfet_01v8_lvt"
+    MARKERS = (("lvtn", "dev", 180),)
+
+
+class pfet_01v8_lvt(_Fet):
+    IS_P = True
+    MODEL = "pfet_01v8_lvt"
+    MARKERS = (("lvtn", "dev", 180),)
+
+
+class pfet_01v8_hvt(_Fet):
+    IS_P = True
+    MODEL = "pfet_01v8_hvt"
+    MARKERS = (("hvtp", "dev", 180),)
+
+
+class nfet_g5v0d10v5(_Fet):
+    IS_P = False
+    MODEL = "nfet_g5v0d10v5"
+    MIN_L = 0.50
+    MARKERS = (("hvi", "all", 330),)
+
+
+class pfet_g5v0d10v5(_Fet):
+    IS_P = True
+    MODEL = "pfet_g5v0d10v5"
+    MIN_L = 0.50
+    NWELL_ENC_HV = 430
+    MARKERS = (("hvi", "all", 330),)
 
 
 # ---------------------------------------------------------------------------
@@ -326,9 +379,12 @@ class sky130_via(pya.PCellDeclarationHelper):
 
 class SKY130_FA_Lib(pya.Library):
     def __init__(self):
-        self.description = "SKY130 nfet/pfet 1.8V + via (pure pya, khong can gdsfactory)"
+        self.description = "SKY130 nfet/pfet 1.8V (+lvt/hvt/5V variants) + via (pure pya, khong can gdsfactory)"
         self.layout().register_pcell("nfet_01v8", nfet_01v8())
         self.layout().register_pcell("pfet_01v8", pfet_01v8())
+        for _n, _c in (("nfet_01v8_lvt", nfet_01v8_lvt), ("pfet_01v8_lvt", pfet_01v8_lvt), ("pfet_01v8_hvt", pfet_01v8_hvt),
+                       ("nfet_g5v0d10v5", nfet_g5v0d10v5), ("pfet_g5v0d10v5", pfet_g5v0d10v5)):
+            self.layout().register_pcell(_n, _c())
         self.layout().register_pcell("via", sky130_via())
         self.register(LIB_NAME)
 

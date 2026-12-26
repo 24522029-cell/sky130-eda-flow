@@ -21,4 +21,4 @@ jobs:
       - name: .lym is in sync with klayout/src
         run: |
           python3 tools/build_lym.py
-          git diff --exit-code klayout/sky130_fa/pymacros/sky130_via_pcells.lym
+          git diff --exit-code klayout/sky130_fa/pymacros

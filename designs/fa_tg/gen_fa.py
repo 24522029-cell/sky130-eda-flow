@@ -1,6 +1,6 @@
 # Sinh layout TG, INV va FA_TG_xs (Full Adder TG) cho SKY130 bang PCell SKY130_FA.
 # Quy uoc: met1 doc, met2 ngang; ray VDD/VSS bang met2; kenh di day met2 tren ray VDD va duoi ray VSS.
-# Don vi noi bo: nm (dbu = 0.001 um). Chay: python3 gen_fa.py <sky130_fa_pcells.py> <thu_muc_ra>
+# Don vi noi bo: nm (dbu = 0.001 um). Chay: python3 gen_fa.py ../../klayout/src/sky130_fa_pcells.py out
 import sys, os, runpy
 import pya
 

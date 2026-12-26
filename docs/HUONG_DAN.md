@@ -11,17 +11,17 @@ Repo: https://github.com/24522029-cell/sky130-eda-flow
 | Mục | Yêu cầu |
 |---|---|
 | Hệ điều hành | Windows 11 (hoặc Windows 10 22H2) có WSL2 và WSLg |
-| Distro | Ubuntu 22.04 / 24.04 (đã thử trên Ubuntu 26.04) |
-| Ổ đĩa | Trống khoảng 15 GB (build PDK chiếm ~10 GB) |
+| Distro | Ubuntu 26.04 hoặc 24.04 (trên 24.04, bộ cài tự tải KLayout từ klayout.org) |
+| Ổ đĩa | Trống khoảng 35 GB (lúc build PDK dùng ~26 GB) |
 | Thời gian | Khoảng 1 giờ cho lần cài đầy đủ |
 | Quyền | Có `sudo` trong WSL, có Internet |
 
 Cài WSL (PowerShell, chạy một lần):
 ```powershell
-wsl --install -d Ubuntu-24.04
+wsl --install -d Ubuntu --location D:\WSL\Ubuntu   # bỏ --location nếu muốn cài trên ổ C:
 wsl -l -v          # cột VERSION phải là 2
 ```
-Nếu ổ C: gần đầy, chuyển distro sang ổ khác bằng `wsl --export` và `wsl --import <tên> D:\WSL\<tên> <file.tar>`.
+Nếu đã cài trên ổ C: và gần đầy, chuyển distro sang ổ khác bằng `wsl --export` và `wsl --import <tên> D:\WSL\<tên> <file.tar>`.
 
 Kiểm tra giao diện đồ họa (WSLg): trong WSL chạy `xclock`. Cửa sổ đồng hồ hiện lên là đạt.
 
@@ -100,13 +100,13 @@ Tương đương `klayout -e -n sky130 <file.gds>`. Trong menu **Libraries** có
 - **SKY130_FA**: nfet/pfet 1.8 V, bản lvt, hvt và 5 V.
 - **SKY130_VIA**: mcon, via, via2, via3, via4, licon, via_stack.
 
-Cách chèn PCell: trong KLayout chọn **Instance** (phím `I`), chọn Library, chọn PCell, nhập tham số (W, L, số finger...).
+Cách chèn PCell: trong KLayout bấm nút **Instance** trên thanh công cụ (nhấn `F3` nếu chưa thấy bảng tùy chọn), chọn Library, chọn PCell, nhập tham số (W, L, số finger...).
 
 ### 5.2. Kiểm tra một cell (DRC, LVS, mô phỏng)
 ```bash
-flow/check_cell designs/inv/INV.conf
-flow/check_all designs/inv
-flow/check_all designs/fa_tg
+check_cell -f designs/inv/INV.conf
+check_all designs/inv
+check_all designs/fa_tg
 ```
 Các bước chạy: KLayout DRC → KLayout LVS → magic DRC và trích xuất → netgen LVS → ngspice trước layout → ngspice sau layout.
 Kết quả nằm ở `ket_qua/<tên-conf>/summary.txt`.
@@ -121,15 +121,16 @@ Kết quả nằm ở `ket_qua/<tên-conf>/summary.txt`.
    TB=tb_cell.spice
    CORNER=tt
    ```
-3. Chạy `flow/check_cell designs/<cell>/<CELL>.conf`.
+3. Chạy `check_cell -f designs/<cell>/<CELL>.conf`.
 
 ### 5.4. Sinh lại layout Full Adder (Transmission Gate)
-`gen_fa.py` dùng module `pya` và nhận hai tham số: đường dẫn `sky130_fa_pcells.py` và thư mục xuất. Cách chạy (cần module `pya`, ví dụ cài bằng `pip install klayout` trong một virtualenv):
+`gen_fa.py` cần module `klayout` của Python (cài trong môi trường riêng):
 ```bash
+python3 -m venv ~/venv-klayout && ~/venv-klayout/bin/pip install "klayout>=0.30,<0.31"
 cd designs/fa_tg
-python3 gen_fa.py sky130_fa_pcells.py out/
+~/venv-klayout/bin/python gen_fa.py ../../klayout/src/sky130_fa_pcells.py out
 ```
-Script xuất `tg.gds`, `inv.gds` và `fa_tg_xs.gds` vào thư mục `out/`. Lệnh này chưa được thử trên máy của bạn; nếu lỗi, dán thông báo lỗi để tôi xem.
+Script xuất `tg.gds`, `inv.gds` và `fa_tg_xs.gds` vào thư mục `out/`.
 
 ### 5.5. Lệnh tắt (Makefile)
 ```bash
@@ -148,12 +149,11 @@ make snapshot     # ghi lại phiên bản tool đang dùng
 install/    bộ cài theo module (apt, magic, netgen, xschem, pdk, env, klayout, ...)
 env/        sky130.env: nạp PDK_ROOT, KLAYOUT_PATH, PATH
 klayout/    thư viện PCell SKY130_FA và SKY130_VIA
-flow/       check_cell, check_all
+flow/       netlist, check_cell, check_all
 designs/    inv, fa_tg: GDS, netlist, testbench, .conf
 templates/  MAU.conf.txt
 tests/      test PCell, test hình học, test ngspice
-tools/      snapshot_versions.sh, publish.sh, klayout_gui_diag.sh, build_lym.py
-windows/    set_klayout_path.ps1 (chỉ khi chạy KLayout trên Windows)
+tools/      snapshot_versions.sh, klayout_gui_diag.sh, build_lym.py
 docs/       tài liệu chi tiết
 ```
 
@@ -171,8 +171,7 @@ docs/       tài liệu chi tiết
 | Không thấy PCell Mabrains | Thiếu gdsfactory (bị bỏ qua im lặng) | `install_eda.sh --only klayout_conda` |
 | Ổ C: đầy khi build PDK | WSL nằm trên C: | `wsl --export` rồi `wsl --import` sang ổ D: |
 | `gh auth login` không mở được trình duyệt | WSL không có trình duyệt | Mở tay `https://github.com/login/device` trên Windows rồi nhập mã |
-| xschem không thấy thư viện sky130 | `xschemrc` chưa thêm đường dẫn PDK | **Chưa sửa**, đang là vấn đề mở |
-| xschem báo "Please set netlisting mode" | Chưa chọn chế độ netlist | **Chưa sửa**: vào Options và chọn chế độ netlist spice |
+| xschem không thấy symbol sky130, hoặc báo "Please set netlisting mode" | `~/.xschem/xschemrc` thiếu hoặc là bản cũ | Xóa file đó rồi chạy `bash install/install_eda.sh --only env` |
 
 ---
 
@@ -192,5 +191,4 @@ git add install/versions.env && git commit -m "Pin tool versions" && git push
 
 - PCell chưa có: FET native (nvt), điện trở, tụ MiM/MoM, BJT, diode, varactor, ESD, RF, cuộn cảm (dùng PCell Mabrains qua `klayout_conda`).
 - PCell mới được kiểm tra bằng quy tắc hình học riêng; DRC thật cần chạy `run_pcell_tests.sh --drc`.
-- Hai lỗi xschem ở mục 7 chưa được sửa.
-- Phần cài đặt trên máy sạch chưa được kiểm chứng đầy đủ; lần cài đầu tiên nên chạy trên một bản WSL mới để phát hiện sai sót.
+- Bộ cài đã chạy đủ các bước build trên Ubuntu 24.04; Ubuntu mới hơn có thể khác tên gói apt. Nếu lỗi, xem log trong `~/eda_tools/logs/`.

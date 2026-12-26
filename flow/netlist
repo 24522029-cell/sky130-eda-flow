@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+# netlist <cell.sch> [file_ra.spice] : xuat netlist LVS (top level la .subckt) tu xschem, khong mo cua so.
+set -eu
+SCH="$(readlink -f "${1:?Cach dung: netlist <cell.sch> [file_ra.spice]}")"; [ -f "$SCH" ] || { echo "Khong tim thay: $1"; exit 1; }
+CELL="$(basename "$SCH" .sch)"; OUT="$(readlink -m "${2:-$(dirname "$SCH")/$CELL.spice}")"
+T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
+cd "$(dirname "$SCH")"
+xschem -q -x -n -s --tcl 'set lvs_netlist 1; set top_is_subckt 1' -o "$T" "$SCH" > "$T/log" 2>&1 || true
+[ -s "$T/$CELL.spice" ] || { echo "xschem khong xuat duoc netlist:"; cat "$T/log"; exit 1; }
+if grep -q 'IS MISSING' "$T/$CELL.spice"; then echo "Thieu symbol (chay: bash install/install_eda.sh --only env):"; grep 'IS MISSING' "$T/$CELL.spice"; exit 1; fi
+grep -qiE "^\.subckt[[:space:]]+$CELL[[:space:]]" "$T/$CELL.spice" || { echo "Netlist khong co .subckt $CELL"; exit 1; }
+cp "$T/$CELL.spice" "$OUT"; echo "Da ghi: $OUT"

@@ -1,6 +1,6 @@
 # Quy trình thiết kế một cell: schematic → mô phỏng → layout → kiểm tra → mô phỏng sau layout
 
-Áp dụng sau khi đã cài xong repo (xem `HUONG_DAN.md`). Ví dụ xuyên suốt: cổng **NAND2** (Wn = 0.84, Wp = 1.0, L = 0.15 µm), dùng lại được cho INV, TG, Full Adder.
+Áp dụng sau khi đã cài xong repo (xem `HUONG_DAN.md`). Cách thao tác trên từng công cụ và bảng PCell: xem `HUONG_DAN_CONG_CU.md`. Ví dụ xuyên suốt: cổng **NAND2** (Wn = 0.84, Wp = 1.0, L = 0.15 µm), dùng lại được cho INV, TG, Full Adder.
 
 ```
  xschem            ngspice           KLayout            check_cell                  check_cell
@@ -14,7 +14,7 @@
 source ~/sky130-eda-flow/env/sky130.env
 mkdir -p ~/sky130-eda-flow/designs/nand2 && cd ~/sky130-eda-flow/designs/nand2
 ```
-Mỗi cell một thư mục `designs/<cell>/` chứa: `<cell>.sch` (xschem), `<cell>.spice` (netlist), `tb_<cell>.spice`, `<cell>.gds`, `<CELL>.conf`.
+Mỗi cell một thư mục `designs/<cell>/` chứa: `<CELL>.sch` (xschem), `<cell>.spice` (netlist), `tb_<cell>.spice`, `<cell>.gds`, `<CELL>.conf`.
 
 **Quy ước tên (rất quan trọng, sai chỗ này LVS sẽ không chạy):**
 - Tên top cell trong GDS = tên `.subckt` trong netlist = `TOP` trong file `.conf` (ví dụ `NAND2`).
@@ -25,16 +25,15 @@ Mỗi cell một thư mục `designs/<cell>/` chứa: `<cell>.sch` (xschem), `<c
 
 ## 1. Vẽ schematic bằng xschem
 
-### 1.1. Mở xschem với thư viện sky130
+### 1.1. Mở xschem
 ```bash
 cd ~/sky130-eda-flow/designs/nand2
-xschem --rcfile "$PDK_ROOT/sky130A/libs.tech/xschem/xschemrc" nand2.sch
+xschem NAND2.sch
 ```
-Lệnh `--rcfile` nạp file cấu hình của PDK để xschem thấy thư viện `sky130_fd_pr`.
-> Lưu ý: lỗi "xschem không thấy thư viện sky130" vẫn là vấn đề mở của dự án. Cách `--rcfile` ở trên là cách thông thường nhưng **chưa được kiểm chứng trên máy của bạn**. Nếu không thấy symbol, dán thông báo lỗi cho tôi.
+Bộ cài đã cấu hình sẵn thư viện sky130. Xem mẫu hoàn chỉnh: `xschem ~/sky130-eda-flow/designs/inv/INV.sch`.
 
 ### 1.2. Đặt linh kiện
-1. Nhấn phím `Insert` để mở bảng chọn symbol.
+1. Nhấn `Shift+I` để mở bảng chọn symbol.
 2. Chọn `sky130_fd_pr/nfet_01v8.sym` và `sky130_fd_pr/pfet_01v8.sym` (loại 4 chân đã nối sẵn body trong symbol thư viện; dùng đúng loại này cho cả dự án).
 3. Nhấp đúp từng linh kiện, đặt tham số:
 
@@ -47,14 +46,13 @@ Lệnh `--rcfile` nạp file cấu hình của PDK để xschem thấy thư vi�
 5. Đặt chân vào/ra: `devices/ipin.sym` cho A, B; `opin.sym` cho Y; `iopin.sym` cho VDD, VSS. Đặt tên chân bằng cách nhấp đúp và sửa `lab`.
 6. Lưu bằng `Ctrl+S`.
 
-### 1.3. Xuất netlist cho LVS (dùng cho layout)
-1. Menu **Options**: chọn chế độ netlist là **SPICE** (nếu xschem báo `Please set netlisting mode`, đây là chỗ cần chọn; mục này ghi trong dự án là "Options → Netlist format").
-2. Bật **LVS netlist: top level is a .subckt** (trong menu Options). Việc này làm netlist có dạng `.subckt NAND2 ...` thay vì chương trình chính.
-3. Nhấn `N` (Netlist). Ghi nhớ thư mục xuất, thường hiện trong thanh trạng thái. Chép file kết quả về thư mục cell:
+### 1.3. Xuất netlist cho LVS
 ```bash
-cp <duong_dan_netlist>/nand2.spice ~/sky130-eda-flow/designs/nand2/nand2.spice
+netlist NAND2.sch nand2.spice
 cat nand2.spice
 ```
+Tên file `.sch` phải trùng tên cell (`NAND2.sch` cho `.subckt NAND2`). Lệnh báo lỗi nếu thiếu symbol.
+
 Kết quả mong đợi (thứ tự chân tùy xschem, tên và tham số phải đúng):
 ```
 .subckt NAND2 A B Y VDD VSS
@@ -64,7 +62,7 @@ XM3 Y A n1 VSS sky130_fd_pr__nfet_01v8 L=0.15 W=0.84 nf=1 m=1
 XM4 n1 B VSS VSS sky130_fd_pr__nfet_01v8 L=0.15 W=0.84 nf=1 m=1
 .ends
 ```
-Cách nhanh hơn nếu chưa muốn vẽ: tự gõ file `.spice` đúng như trên rồi bỏ qua mục 1.1 và 1.2. Layout chỉ cần netlist này.
+Cách nhanh hơn nếu chưa muốn vẽ: tự gõ file `.spice` đúng như trên rồi bỏ qua mục 1. Layout chỉ cần netlist này.
 
 ---
 
@@ -142,7 +140,7 @@ klayout -e -n sky130 &
 3. **File → Save As**: `designs/nand2/nand2.gds`.
 
 ### 3.3. Chèn linh kiện bằng PCell
-1. Nhấn `I` (Instance). Ở ô Library chọn **SKY130_FA**, PCell `nfet_01v8` hoặc `pfet_01v8`.
+1. Bấm nút **Instance** trên thanh công cụ. Ở ô Library chọn **SKY130_FA**, PCell `nfet_01v8` hoặc `pfet_01v8`.
 2. Đặt tham số khớp schematic (W = 0.84 cho NMOS, W = 1.0 cho PMOS, L = 0.15, số finger = 1).
 3. Đặt 2 PMOS cạnh nhau (chung nguồn nối VDD) phía trên, 2 NMOS nối tiếp phía dưới.
 4. PCell có sẵn tiếp xúc nguồn/máng/cổng ở lớp `li1`. Nối các cực cùng net bằng hình chữ nhật ở `li1` hoặc `met1`.
@@ -155,7 +153,7 @@ klayout -e -n sky130 &
 | Tiếp xúc giếng (ntap) nối VDD | PCell `licon_ntap` trong SKY130_VIA, đặt trong nwell, nối lên rail VDD |
 | Tiếp xúc đế (ptap) nối VSS | PCell `licon_ptap`, đặt ngoài nwell, nối lên rail VSS |
 | Rail VDD và VSS | Hình chữ nhật `met1` nằm ngang, trên và dưới cell |
-| Nhãn chân | Dùng công cụ Text (phím `Q` rồi chọn Text), đặt tên `A`, `B`, `Y`, `VDD`, `VSS` trên lớp nhãn tương ứng với lớp dây tại điểm đó (ví dụ `li1.label` hoặc `met1.label`) |
+| Nhãn chân | Dùng công cụ **Text** trên thanh công cụ, đặt tên `A`, `B`, `Y`, `VDD`, `VSS` trên lớp nhãn tương ứng với lớp dây tại điểm đó (`li1` 67/5, `met1` 68/5, `met2` 69/5, `poly` 66/5) |
 
 Nhãn phải nằm **chồng lên đúng hình dây** của net đó và trên đúng lớp nhãn; thiếu hoặc lệch nhãn là nguyên nhân LVS lỗi phổ biến nhất.
 
@@ -221,13 +219,12 @@ Diện tích: lấy kích thước hộp bao của top cell bằng một script 
 ```bash
 cat > /tmp/bbox.rb <<'RB'
 ly = RBA::Layout.new
-ly.read(ARGV[0] || "nand2.gds")
-b = ly.top_cell.bbox
-puts "%.3f x %.3f um  (area %.3f um2)" % [b.width*ly.dbu, b.height*ly.dbu, b.width*ly.dbu*b.height*ly.dbu]
+ly.read($gds)
+b = ly.top_cell.dbbox
+puts "%.3f x %.3f um  (%.3f um2)" % [b.width, b.height, b.width*b.height]
 RB
-klayout -b -r /tmp/bbox.rb -rd dummy=1
+klayout -b -r /tmp/bbox.rb -rd gds=nand2.gds
 ```
-Lệnh trên đọc `nand2.gds` trong thư mục hiện tại (script chưa được thử trên máy bạn; nếu lỗi, đo bằng thước trong KLayout: phím `R`).
 
 ---
 
@@ -260,10 +257,4 @@ Lệnh trên đọc `nand2.gds` trong thư mục hiện tại (script chưa đư
 | Mô phỏng báo không thấy mô hình | Quên nạp môi trường | `source env/sky130.env`, kiểm tra `echo $PDK_ROOT` |
 | ngspice báo không có `.subckt NAND2` | Chưa `.include` netlist (chạy tay) | Dùng lệnh ghép ở mục 2.2 |
 | KLayout không có thư viện SKY130_FA / SKY130_VIA | Mở không kèm `-n sky130` hoặc `KLAYOUT_PATH` rỗng | `klayout -e -n sky130`, `echo $KLAYOUT_PATH` |
-| xschem không thấy symbol sky130 | Vấn đề mở (xschemrc) | Thử `--rcfile` như mục 1.1 và báo lại |
-
-## 9. Điều chưa được kiểm chứng trong tài liệu này
-
-- Cách mở xschem bằng `--rcfile` và các tên menu xschem (Options) lấy theo ghi nhận của dự án, chưa thử trên máy của bạn.
-- Các bước vẽ layout bằng tay trong KLayout (3.2 đến 3.4) mô tả quy trình chung; tên lớp nhãn chính xác cần đối chiếu với bảng lớp của công nghệ sky130 trong KLayout.
-- Ví dụ NAND2 chưa được chạy qua `check_cell` (dự án mới có INV và FA_TG chạy qua flow).
+| xschem không thấy symbol sky130 | `~/.xschem/xschemrc` là bản cũ | Xóa file đó, chạy `bash install/install_eda.sh --only env` |

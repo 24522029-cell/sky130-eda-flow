@@ -253,7 +253,7 @@ class pfet_01v8(_Fet):
 
 
 # Variants recognised by the PDK LVS deck through marker layers:
-#   *_lvt : lvtn (125/44)      pfet_01v8_hvt : hvtp (78/44)      *_g5v0d10v5 : hvi (75/20), L >= 0.5
+#   *_lvt : lvtn (125/44)      pfet_01v8_hvt : hvtp (78/44)      *_g5v0d10v5 : hvi (75/20), L &gt;= 0.5
 class nfet_01v8_lvt(_Fet):
     IS_P = False
     MODEL = "nfet_01v8_lvt"
