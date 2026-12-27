@@ -26,30 +26,33 @@ Bước cuối của bộ cài tự kiểm tra. Đạt khi có dòng `all module
 
 ## Thiết kế một cell
 
+Bạn tự vẽ trên từng công cụ. Các lệnh chỉ làm phần lặp lại, còn cần đo gì là do bạn quyết định trong testbench.
+
 ```bash
-new_cell MYCELL "A B" "Y"          # 1. tạo thư mục designs/MYCELL
+new_cell MYCELL "A B" "Y"              # tạo thư mục designs/MYCELL
 cd designs/MYCELL
-xschem MYCELL.sch                  # 2. vẽ schematic
-netlist MYCELL.sch                 #    xuất netlist
-sim MYCELL.conf                    # 3-4. nhập thông số, tự chạy ra biểu đồ và log
-                                   #    hoặc gọi thẳng từng lệnh:
-sim_logic MYCELL.conf              # 3. kiểm tra logic (điền bảng chân trị trước)
-sim_dc MYCELL.conf                 # 4. đặc tuyến DC, ngưỡng, biên nhiễu
-sim_ratio MYCELL.conf              #    quét Wp/Wn: DC, rise/fall time, trễ
-sim_pvt MYCELL.conf                #    đo trễ, công suất ở 45 điều kiện PVT
-klayout -e -n sky130               # 5. vẽ layout, lưu thành MYCELL.gds
-check_cell -f MYCELL.conf          # 6. DRC, LVS, trích ký sinh
-sim_logic MYCELL.conf --view rc    # 7. kiểm tra lại sau layout
-sim_pvt MYCELL.conf --view rc
+
+xschem MYCELL.sch                      # vẽ schematic, nhấn A để tạo symbol
+netlist MYCELL.sch                     # xuất netlist cho LVS
+xschem tb_MYCELL.sch                   # vẽ testbench: symbol, vpulse, tụ, trở, các dòng .meas
+run_tb tb_MYCELL.sch                   # chạy, vẽ biểu đồ, lập bảng những gì bạn đo
+
+klayout -e -n sky130                   # vẽ layout, lưu thành MYCELL.gds
+run_drc                                # luật vẽ, kèm tọa độ từng lỗi
+run_lvs                                # so với schematic, kèm giải thích
+run_pex                                # trích tụ và điện trở ký sinh
+run_tb tb_MYCELL.sch --view pre,c,rc   # cùng testbench đó, trước và sau layout
 ```
-Các lệnh `sim_...` vẽ biểu đồ bằng ngspice (`.svg`) và ghi số liệu vào `.log` trong `results/`. Thêm `-h` sau các lệnh `sim_...` để xem mọi tùy chọn.
+Khảo sát nhanh khi chọn kích thước: `sim_logic`, `sim_dc`, `sim_ratio`, `sim_tran`. Muốn lệnh hỏi từng thông số: `sim MYCELL.conf`. Biểu đồ do ngspice vẽ, số liệu nằm trong `results/`. Thêm `-h` để xem tùy chọn.
 
 ## Tài liệu
 
 | Tài liệu | Nội dung |
 |---|---|
 | [HUONG_DAN.md](docs/HUONG_DAN.md) | Cài đặt, xử lý sự cố |
-| [HUONG_DAN_THIET_KE.md](docs/HUONG_DAN_THIET_KE.md) | Quy trình 7 bước cho mọi cell |
+| [HUONG_DAN_THIET_KE.md](docs/HUONG_DAN_THIET_KE.md) | Quy trình 9 bước cho mọi cell |
+| [HUONG_DAN_TESTBENCH.md](docs/HUONG_DAN_TESTBENCH.md) | Vẽ symbol, vẽ testbench, chọn phép đo, mô phỏng trước và sau layout |
+| [HUONG_DAN_DRC_LVS_RC.md](docs/HUONG_DAN_DRC_LVS_RC.md) | DRC, LVS, đọc log lỗi, trích RC |
 | [HUONG_DAN_CONG_CU.md](docs/HUONG_DAN_CONG_CU.md) | Cách dùng PCell, xschem, KLayout, magic |
 | [HUONG_DAN_KIEM_TRA.md](docs/HUONG_DAN_KIEM_TRA.md) | Lệnh netgen, kiểm tra logic, DC và tỉ lệ Wp/Wn, PVT |
 | [pcell_library.md](docs/pcell_library.md) | Chi tiết kỹ thuật của thư viện PCell |

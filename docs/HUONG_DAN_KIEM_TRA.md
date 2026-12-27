@@ -1,5 +1,7 @@
 # Hướng dẫn mô phỏng và kiểm tra: netgen, logic, DC, tỉ lệ Wp/Wn, PVT
 
+Tài liệu này nói về các lệnh `sim_...`, tức các phép thử **dựng sẵn** để khảo sát nhanh. Mạch đo chính là testbench bạn tự vẽ: xem [HUONG_DAN_TESTBENCH.md](HUONG_DAN_TESTBENCH.md).
+
 Dùng chung cho mọi thiết kế. Thay `MYCELL` bằng tên cell của bạn. Chạy các lệnh trong thư mục `designs/MYCELL`.
 
 ---
@@ -10,12 +12,13 @@ netgen **không** vẽ biểu đồ: nó chỉ so netlist và ghi log chữ. M�
 
 | Lệnh | Biểu đồ (`.svg`) | Log |
 |---|---|---|
+| `run_tb` | Biểu đồ bạn chọn trong testbench | `tb_MYCELL.log` |
 | `sim_logic` | Dạng sóng mọi chân vào, chân ra | `logic.log` |
 | `sim_tran` | Dạng sóng mọi chân; ngõ ra ở nhiều góc | `tran.log` |
 | `sim_dc` | Đặc tuyến Vout(Vin), độ dốc | `dc.log` |
 | `sim_ratio` | Đặc tuyến DC, sóng cạnh lên và xuống, VM, rise/fall time, trễ, PDP theo Wp/Wn | `ratio.log` |
-| `sim_pvt` | Dạng sóng theo góc; từng đại lượng theo nhiệt độ và theo VDD | `pvt.log` |
-| `check_cell` | Dạng sóng trước và sau layout | `summary.txt`, `lvs_netgen.out` (netgen) |
+| `sim_pvt` (cần testbench chữ) | Dạng sóng theo góc; từng đại lượng theo nhiệt độ và theo VDD | `pvt.log` |
+| `check_cell` | Dạng sóng trước và sau layout, chỉ khi `.conf` có dòng `TB=` | `summary.txt`, `lvs_netgen.out` (netgen) |
 
 Các lệnh `sim_` ghi vào `results/MYCELL_<loại>_<view>/`:
 
@@ -49,7 +52,7 @@ Trong log của `sim_dc`: `vm_inv` là ngưỡng của mạch đảo (Vout = Vin
 Cách dễ nhất để chạy mô phỏng: `sim` hỏi từng thông số, tự chạy, vẽ biểu đồ và ghi log.
 ```bash
 sim MYCELL.conf            # chọn loại mô phỏng rồi trả lời câu hỏi
-sim MYCELL.conf ratio      # vào thẳng một loại: logic, tran, dc, ratio, pvt
+sim MYCELL.conf ratio      # vào thẳng một loại: tb, logic, tran, dc, ratio, pvt
 ```
 Ví dụ (các câu hỏi bằng tiếng Anh):
 ```
@@ -69,6 +72,7 @@ sim MYCELL.conf ratio --show    # chỉ xem thông số và lệnh tương ứng
 
 | Loại | Thông số chỉnh được |
 |---|---|
+| `tb` | Mọi dòng `.param` trong testbench xschem của bạn, góc, nhiệt độ, netlist |
 | `logic` | Thời gian mỗi dòng, cạnh vào, tải, góc, VDD, nhiệt độ, netlist |
 | `tran` | Dạng sóng từng chân vào, độ dài bit, cạnh vào, tải, thời gian và bước mô phỏng, góc, VDD, nhiệt độ, netlist |
 | `dc` | Chân vào, chân ra, mức các chân còn lại, bước quét, góc, VDD, nhiệt độ, netlist |
@@ -91,7 +95,7 @@ Lệnh in thời điểm, trễ và rise/fall time của **từng cạnh** ngõ 
 
 ## 1. netgen: so layout với schematic (LVS)
 
-netgen so hai netlist: một từ layout do magic trích, một từ schematic do xschem xuất. `check_cell` tự chạy bước này. Phần dưới dành cho lúc chạy tay.
+netgen so hai netlist: một từ layout do magic trích, một từ schematic do xschem xuất. `run_lvs` và `check_cell` tự chạy bước này và tóm tắt lỗi. Phần dưới dành cho lúc chạy tay.
 
 ### 1.1. Cú pháp
 ```bash
@@ -107,7 +111,7 @@ netgen -batch lvs "<file layout> <cell layout>" "<file schematic> <cell schemati
 | File báo cáo | Nơi ghi kết quả |
 
 ### 1.2. Lệnh dùng với cell của bạn
-Sau khi chạy `check_cell`, netlist layout nằm ở `results/MYCELL/magic_lvs.spice` và cell trong đó tên `MYCELL_flat`:
+Sau khi chạy `run_lvs`, netlist layout nằm ở `results/MYCELL/magic_lvs.spice` và cell trong đó tên `MYCELL_flat`:
 ```bash
 netgen -batch lvs \
   "results/MYCELL/magic_lvs.spice MYCELL_flat" \
@@ -256,8 +260,8 @@ Cách làm:
 2. Quét mịn quanh vùng phù hợp với mục tiêu.
 3. Nếu kết quả báo `outside the sweep` hoặc `at the edge of the sweep`, mở rộng khoảng `-r`.
 4. Với cell nhiều ngõ vào, làm lại cho **từng** chân vào: transistor mắc nối tiếp làm mỗi đường có trễ khác nhau. Chọn theo đường chậm nhất.
-5. Sửa W trong schematic, chạy `netlist`, rồi xác nhận bằng `sim_dc` và `sim_pvt`.
-6. Sau layout, chạy lại `sim_dc --view rc` và `sim_pvt --view rc`. Tụ ký sinh có thể làm lệch điểm cân bằng, khi đó chỉnh lại W một lần nữa.
+5. Sửa W trong schematic, chạy `netlist`, rồi xác nhận bằng `sim_dc` và testbench của bạn (`run_tb`).
+6. Sau layout (đã chạy `run_pex`), chạy lại `sim_dc --view rc` và `run_tb --view pre,c,rc`. Tụ ký sinh có thể làm lệch điểm cân bằng, khi đó chỉnh lại W một lần nữa.
 
 ### 3.5. Tự chạy DC bằng ngspice
 Khi muốn hiểu lệnh làm gì bên trong, tạo `dc_tay.cir`:
@@ -293,8 +297,14 @@ PVT là ba yếu tố thay đổi ngoài ý muốn: quy trình chế tạo (Proc
 | Voltage | 1.62, 1.8, 1.98 V | 1.8 V ± 10% |
 | Temperature | −40, 27, 125 °C | |
 
+Với testbench vẽ trong xschem, chạy PVT bằng `run_tb`:
+```bash
+run_tb tb_MYCELL.sch -c tt,ss,ff,sf,fs -t=-40,27,125 -p VDD=1.62,1.8,1.98
+```
+Phần còn lại của mục này dành cho `sim_pvt`, dùng testbench viết bằng chữ.
+
 ### 4.1. Chuẩn bị testbench
-Mở `tb_MYCELL.spice` do `new_cell` tạo và sửa ba chỗ:
+Tạo cell bằng `new_cell --tb ...` để có sẵn `tb_MYCELL.spice`, rồi sửa ba chỗ:
 1. **Mức của các chân vào còn lại.** Chúng phải giữ ở mức làm ngõ ra thay đổi theo chân đang đo. Mặc định là 1; đổi `{SUP}` thành `0` nếu cần.
 2. **Tải** `CLOAD` (10 fF), **cạnh vào** `TSLEW` (100 ps), **nửa chu kỳ** `THALF` (5 ns). Có thể đổi lúc chạy: `sim_pvt MYCELL.conf -p CLOAD=20f,THALF=10n`.
 3. **Thứ tự chân** ở dòng `Xdut`, phải giống dòng `.subckt`.
@@ -339,5 +349,5 @@ Cuối bảng có giá trị nhỏ nhất, lớn nhất của từng đại lư�
 1. `sim_logic` ở điều kiện thường.
 2. `sim_logic --pvt`. Mạch sai logic ở góc nào thì số đo trễ ở góc đó vô nghĩa.
 3. `sim_dc` và `sim_ratio` để chọn tỉ lệ Wp/Wn.
-4. `sim_pvt` để đo trễ và công suất với kích thước đã chọn.
-5. Sau khi DRC và LVS sạch, chạy lại `sim_logic --pvt`, `sim_dc` và `sim_pvt` với `--view rc`.
+4. `run_tb` với `-c`, `-t`, `-p VDD=...` để đo trễ và công suất với kích thước đã chọn (hoặc `sim_pvt` nếu bạn dùng testbench chữ).
+5. Sau khi DRC và LVS sạch, chạy `run_pex`, rồi chạy lại các bước trên với `--view rc`.

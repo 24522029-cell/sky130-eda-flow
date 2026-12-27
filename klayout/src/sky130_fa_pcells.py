@@ -307,6 +307,11 @@ class sky130_via(pya.PCellDeclarationHelper):
         self._defs = {}
         self._types = []
         for d in VIA_DEFS:
+            self._defs[d[0]] = d
+            if d[0] != "PCON":
+                continue        # MCON and up are offered by SKY130_VIA; offering them twice makes KLayout ask every time
+            if not hasattr(pya, "ViaType"):  # KLayout < 0.30.4 has no via tool; the PCell itself still works
+                continue
             vt = pya.ViaType(d[0], d[1])
             vt.bottom = pya.LayerInfo(*d[2])
             vt.cut = pya.LayerInfo(*d[3])
@@ -316,7 +321,6 @@ class sky130_via(pya.PCellDeclarationHelper):
             vt.bottom_grid = 0.01
             vt.top_grid = 0.01
             self._types.append(vt)
-            self._defs[d[0]] = d
 
     def via_types(self):
         return self._types

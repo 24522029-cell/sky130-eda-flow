@@ -1,0 +1,364 @@
+#!/usr/bin/env python3
+"""Run the testbench YOU drew in xschem and tabulate what YOU measure in it.
+
+  run_tb tb_CELL.sch                          as drawn, schematic of the cell
+  run_tb tb_CELL.sch --view pre,c,rc          schematic against post-layout (run_pex first)
+  run_tb tb_CELL.sch -c tt,ss,ff -t=-40,27,125
+  run_tb tb_CELL.sch -p VDD=1.62,1.8,1.98 -p CL=5f,10f      sweep your own .param lines
+  run_tb tb_CELL.sch --plot "v(A) v(Y)" --plot "i(Vsup)"
+
+The testbench must hold everything that decides the result: sources, loads, the analysis (.tran/.dc/.ac)
+and the .meas lines. This command only writes the netlist, picks the models, replaces the cell by its
+extracted netlist, runs ngspice, draws the charts and writes the table. It never adds a measurement.
+"""
+import argparse, csv, glob, itertools, os, re, subprocess, sys, tempfile
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "lib"))
+import simlib as S
+
+HINTS = [
+    (r"unknown subckt.*sky130_fd_pr__", "the transistor models were not loaded: check the corner.sym block / .lib line and PDK_ROOT"),
+    (r"unknown subckt", "a symbol has no schematic behind it: the .sch must sit next to the .sym, with the same name"),
+    (r"undefined parameter \[?(\w*)", "no '.param NAME=value' line defines this name, or the .meas it comes from has failed"),
+    (r"no such vector as '?([^'\s]*)", "a .meas or plot uses a net that does not exist: compare it with the net names in the schematic"),
+    (r"out of interval", "the event never happens: wrong RISE/FALL number, the output does not switch, or .tran is too short"),
+    (r"singular matrix", "a node has no DC path to ground, or two voltage sources are in parallel: look for floating nets"),
+    (r"time ?step too small", "the circuit cannot be solved at that time: floating node, or a source with zero rise time"),
+    (r"no simulations run|no analysis", "there is no .tran / .dc / .ac / .op line in the testbench"),
+    (r"can't find model|could not find a valid modelname", "W or L is outside the range of the model, or the model name is wrong"),
+]
+CORE = r"v\([^()]*\)|i\([^()]*\)"
+
+
+def eng(x):
+    if x == 0 or not (1e-18 <= abs(x) < 1e12):
+        return "%.4g" % x
+    for f, u in ((1e9, "G"), (1e6, "Meg"), (1e3, "k"), (1, ""), (1e-3, "m"), (1e-6, "u"), (1e-9, "n"), (1e-12, "p"), (1e-15, "f"), (1e-18, "a")):
+        if abs(x) >= f * 0.99995:
+            return "%.4g%s" % (x / f, u)
+
+
+def netlist(sch):
+    """Netlist of the testbench, written by xschem (a .spice file is used as it is)."""
+    if sch.endswith((".spice", ".cir", ".sp")):
+        return open(sch, encoding="utf-8", errors="replace").read()
+    name = os.path.splitext(os.path.basename(sch))[0]
+    with tempfile.TemporaryDirectory() as t:
+        try:
+            r = subprocess.run(["xschem", "-q", "-x", "-n", "-s", "-o", t, sch], cwd=os.path.dirname(sch), stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        except FileNotFoundError:
+            S.die("xschem is not installed")
+        f = os.path.join(t, name + ".spice")
+        if not os.path.isfile(f):
+            S.die("xschem wrote no netlist:\n" + r.stdout.decode("utf-8", "replace")[-1500:])
+        txt = open(f, encoding="utf-8", errors="replace").read()
+    miss = re.findall(r"^\*\s*(\S+)\s*-\s*(.*?)\s+IS MISSING", txt, re.M)
+    if miss:
+        S.die("symbol not found for: %s\n  Place it again with Shift+I. A cell symbol belongs in designs/<CELL>/<CELL>.sym" % ", ".join("%s (%s)" % m for m in miss))
+    return txt
+
+
+def unfold(txt):
+    return re.sub(r"\n[ \t]*\+", " ", txt)
+
+
+def split_subckts(lines):
+    """(top-level lines, {name: (ports, first, last)})"""
+    top, subs, cur = [], {}, None
+    for n, l in enumerate(lines):
+        m = re.match(r"\s*\.subckt\s+(\S+)\s*(.*)", l, re.I)
+        if m:
+            cur = (m.group(1), [p for p in m.group(2).split() if "=" not in p], n)
+        elif re.match(r"\s*\.ends\b", l, re.I) and cur:
+            subs[cur[0].lower()] = (cur[0], cur[1], cur[2], n); cur = None
+        elif cur is None:
+            top.append(l)
+    return top, subs
+
+
+def element_nodes(l):
+    w = l.split()
+    k = w[0][0].lower()
+    if k == "x":
+        w = [x for x in w[1:] if "=" not in x]
+        return w[:-1]
+    n = {"r": 2, "c": 2, "l": 2, "v": 2, "i": 2, "d": 2, "b": 2, "e": 4, "g": 4, "m": 4, "q": 3}.get(k, 0)
+    return w[1:1 + n]
+
+
+def controls(lines):
+    out, inside = [], False
+    for l in lines:
+        if re.match(r"\s*\.control\b", l, re.I):
+            inside = True
+        elif re.match(r"\s*\.endc\b", l, re.I):
+            inside = False
+        elif inside:
+            out.append(l)
+    return out
+
+
+def set_param(txt, name, value):
+    rx = re.compile(r"^(\s*\.param\b[^\n]*?(?<![\w.])%s\s*=\s*)('[^']*'|\{[^}]*\}|\S+)" % re.escape(name), re.M | re.I)
+    return rx.subn(lambda m: m.group(1) + value, txt)
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("tb", help="testbench: .sch drawn in xschem, or a .spice netlist")
+    ap.add_argument("--dut", help="cell under test (default: TOP= of the .conf file in the same folder)")
+    ap.add_argument("--view", default="pre", help="pre, c, rc or a list: pre = schematic, c / rc = extracted from the layout")
+    ap.add_argument("-c", "--corner", help="process corners (tt,ss,ff,sf,fs). Default: the one in the testbench")
+    ap.add_argument("-t", "--temp", help="temperatures, e.g. -t=-40,27,125. Default: the one in the testbench, else 27")
+    ap.add_argument("-p", "--param", action="append", default=[], help="sweep a .param of the testbench: NAME=v1,v2,... (may be repeated)")
+    ap.add_argument("--plot", action="append", default=[], help='signals of one chart, e.g. "v(A) v(Y)" (may be repeated)')
+    ap.add_argument("-j", "--jobs", type=int, default=max(1, (os.cpu_count() or 2) // 2))
+    a = ap.parse_args()
+    tb = os.path.abspath(a.tb)
+    if not os.path.isfile(tb):
+        S.die("testbench not found: " + a.tb)
+    base, name = os.path.dirname(tb), os.path.splitext(os.path.basename(tb))[0]
+    views = [v.strip() for v in a.view.split(",") if v.strip()]
+    if not views or set(views) - {"pre", "c", "rc"}:
+        S.die("--view must be pre, c, rc or a list of them")
+
+    confs = sorted(glob.glob(os.path.join(base, "*.conf")))
+    conf = S.load(confs[0]) if len(confs) == 1 else {}
+    if len(confs) > 1:
+        same = [c for c in confs if a.dut and os.path.basename(c)[:-5].lower() == a.dut.lower()]
+        conf = S.load(same[0]) if same else {}
+    dut = a.dut or conf.get("TOP") or (name[3:] if name.lower().startswith("tb_") else None)
+    if not dut:
+        S.die("which cell is tested? Use --dut NAME")
+
+    src = unfold(netlist(tb))
+    lines = src.splitlines()
+    top, subs = split_subckts(lines)
+    if dut.lower() not in subs:
+        S.die("the testbench does not contain the cell %s. Cells in it: %s. Place %s.sym in the testbench, or use --dut" % (dut, ", ".join(v[0] for v in subs.values()) or "none", dut))
+    cell, ports, first, last = subs[dut.lower()]
+    if last == first + 1 or not any(l.strip() and not l.lstrip().startswith("*") for l in lines[first + 1:last]):
+        S.die("the schematic of %s is empty: %s.sch must sit next to %s.sym" % (cell, cell, cell))
+    code = [l for l in top if l.strip() and not l.lstrip().startswith("*")]
+    ctl = controls(code)
+    if not any(re.match(r"\s*\.?(tran|dc|ac|op|noise)\b", l, re.I) for l in code):
+        S.die("the testbench has no analysis. Add a line such as '.tran 5p 20n' in a code_shown.sym block")
+    if not any(re.match(r"\s*\.?meas(ure)?\b|\s*print\b", l, re.I) for l in code):
+        print("NOTE: no .meas line in the testbench, only charts will be made")
+
+    # netlist per view
+    pex = {}
+    for v in views:
+        if v != "pre":
+            d = os.path.join(base, conf.get("OUT") or "results/" + (conf.get("NAME") or cell))
+            p = os.path.join(d, "pex_%s.spice" % v)
+            if not os.path.isfile(p):
+                S.die("%s not found: run run_pex first" % p)
+            if conf.get("GDS") and os.path.isfile(conf["GDS"]) and os.path.getmtime(conf["GDS"]) > os.path.getmtime(p):
+                print("WARNING: the layout is newer than %s. Run run_lvs and run_pex again." % os.path.basename(p))
+            pex[v] = p
+
+    # sweeps
+    corners = S.pvt_lists(argparse.Namespace(corner=a.corner, vdd=None, temp=None), False)[0] if a.corner else [None]
+    temps = S.expand(a.temp, "--temp") if a.temp else [None]
+    have = re.findall(r"(?<![\w.])(\w+)\s*=", " ".join(re.findall(r"^\s*\.param\b(.*)$", "\n".join(code), re.M | re.I)))
+    par = []
+    for x in a.param:
+        k, _, vals = x.partition("=")
+        k, vals = k.strip(), [w.strip() for w in vals.split(",") if w.strip()]
+        if not vals or any(not re.fullmatch(r"[-+]?[0-9.]+(e[-+]?[0-9]+)?[a-zA-Z]*", w, re.I) for w in vals):
+            S.die("--param must look like VDD=1.62,1.8 or CL=5f,10f")
+        if k.lower() not in [h.lower() for h in have]:
+            S.die("the testbench has no '.param %s=...'. Parameters in it: %s" % (k, " ".join(have) or "none"))
+        par.append((k, vals))
+    runs = []
+    for c, t, *pv in itertools.product(corners, temps, *[v for _, v in par]):
+        for v in views:
+            lab = [v] if len(views) > 1 or not (c or t is not None or par) else []
+            lab += [c] if c else []
+            lab += ["%gC" % t] if t is not None else []
+            lab += ["%s=%s" % (k, x) for (k, _), x in zip(par, pv)]
+            if v != "pre" and len(views) == 1 and v not in lab:
+                lab.insert(0, v)
+            runs.append(dict(view=v, corner=c, temp=t, par=dict(zip([k for k, _ in par], pv)), label=" ".join(lab)))
+    for r in runs:
+        r["tag"] = re.sub(r"[^a-z0-9.-]+", "_", r["label"].lower())
+    if len(runs) > 500:
+        S.die("too many runs (%d)" % len(runs))
+
+    wd = os.path.join(base, "results", name); dt = S.detail(wd)
+    sys.stdout = S.Tee(os.path.join(wd, name + ".log"))
+    print("# run_tb %s\n# testbench: %s   cell under test: %s" % (" ".join(sys.argv[1:]), tb, cell))
+    print("\nConnections of %s in the testbench (pin=net):" % cell)
+    inst = [l.split() for l in code if l.lower().startswith("x")]
+    inst = [w for w in inst if [x for x in w if "=" not in x][-1].lower() == cell.lower()]
+    for w in inst:
+        print("  %-6s %s" % (w[0], "  ".join("%s=%s" % x for x in zip(ports, w[1:]))))
+    use = {}
+    body = [l for l in code if l not in ctl and re.match(r"[a-z]", l, re.I)]
+    for l in body:
+        for n in element_nodes(l):
+            use[n.lower()] = use.get(n.lower(), 0) + 1
+    alone = [n for n, k in use.items() if k == 1 and n not in ("0", "gnd")]
+    if alone:
+        print("  WARNING: net(s) with only one connection: %s  (no load, a wire that does not touch, or two spellings of a name?)" % " ".join(alone))
+    for v in views:
+        print("Netlist %-3s: %s" % (v, "schematic %s.sch" % cell if v == "pre" else pex[v]))
+
+    # charts chosen by the user: --plot, else the plot lines of the .control block, else the signal pins of the cell
+    uplots = [re.sub(r"^\s*plot\s+", "", l, flags=re.I).strip() for l in ctl if re.match(r"\s*plot\b", l, re.I)]
+    sup = {x.lower() for x in (conf.get("VDD") or "VDD", conf.get("VSS") or "VSS", "GND", "VPWR", "VGND", "VPB", "VNB")}
+    nets = []
+    for w in inst:
+        nets += [n for p, n in zip(ports, w[1:]) if p.lower() not in sup and n not in ("0",) and n not in nets]
+    default = " ".join("v(%s)" % n for n in nets)
+    plots = a.plot or uplots or [default]
+    lib = S.model_lib()
+
+    def deck(r):
+        L = list(lines)
+        if r["view"] != "pre":
+            wf = os.path.join(dt, "dut_%s.spice" % r["view"])
+            L[first:last + 1] = [".include " + wf]
+        txt = "\n".join(L)
+        if r["corner"]:
+            txt = re.sub(r"^\s*\.lib\b.*$", "", txt, flags=re.M | re.I)
+        if r["corner"] or not re.search(r"^\s*\.lib\b", txt, re.M | re.I):
+            txt = ".lib %s %s\n%s" % (lib, r["corner"] or "tt", txt)
+        if r["temp"] is not None:
+            txt = re.sub(r"^\s*\.temp\b.*$", "", txt, flags=re.M | re.I) + "\n.temp %g" % r["temp"]
+        for k, v in r["par"].items():
+            txt = set_param(txt, k, v)[0]
+        # .control block: keep the user's commands; plot windows become SVG files, quit/exit are dropped
+        out, n, inside = [], 0, False
+        for l in txt.splitlines():
+            if re.match(r"\s*\.end\s*$", l, re.I):
+                continue
+            inside = True if re.match(r"\s*\.control\b", l, re.I) else False if re.match(r"\s*\.endc\b", l, re.I) else inside
+            if inside and re.match(r"\s*plot\b", l, re.I):
+                n += 1; l = "hardcopy %s_plot%d.svg %s" % (r["tag"], n, re.sub(r"^\s*plot\s+", "", l, flags=re.I))
+            elif inside and re.match(r"\s*(quit|exit|hardcopy|shell|gnuplot)\b", l, re.I):
+                l = "* " + l
+            out.append(l)
+        own = any(re.match(r"\s*(run|tran|dc|ac|op|noise)\b", l, re.I) for l in ctl)
+        head = [".control", "set hcopydevtype=svg", "set svg_intopts=( 1000 620 16 0 1 2 0 )", "setcs svg_stropts=( white Arial Arial )", "set color0=white", "set color1=black", ".endc"]
+        tail = [".control"] + ([] if own else ["run"]) + ["write %s.raw" % r["tag"], "quit", ".endc", ".end"]
+        return "* " + name + ": " + r["label"] + "\n" + "\n".join(head + out + tail) + "\n"
+
+    for v in pex:
+        for m in S.pex_wrapper(ports, cell, pex[v], os.path.join(dt, "dut_%s.spice" % v)):
+            print("  " + m)
+    print("\nRunning %d simulation(s)..." % len(runs), flush=True)
+
+    def one(r):
+        for f in glob.glob(os.path.join(dt, glob.escape(r["tag"]) + "*")):
+            if os.path.basename(f)[len(r["tag"])] in "._":
+                os.path.isfile(f) and re.search(r"(\.raw|_plot\d+\.svg|\.log|\.cir)$", f) and os.remove(f)
+        res = S.run_ngspice(deck(r), r["tag"], dt)
+        log = open(os.path.join(dt, r["tag"] + ".log"), encoding="utf-8", errors="replace").read()
+        return res, log
+    with S.ThreadPoolExecutor(max_workers=a.jobs) as ex:
+        res = list(ex.map(one, runs))
+
+    # the table holds exactly what the testbench measures
+    keys = [m.lower() for l in code for m in re.findall(r"^\s*\.?meas(?:ure)?\s+\w+\s+(\w+)", l, re.I)]
+    for l in ctl:
+        if re.match(r"\s*print\b", l, re.I):
+            keys += [w.lower() for w in l.split()[1:] if re.fullmatch(r"[A-Za-z_]\w*", w)]
+    keys = list(dict.fromkeys(keys))
+    bad = 0
+    if keys:
+        with open(os.path.join(wd, name + ".csv"), "w", newline="") as f:
+            w = csv.writer(f); w.writerow(["view", "corner", "temp"] + [k for k, _ in par] + keys)
+            for r, (q, _) in zip(runs, res):
+                w.writerow([r["view"], r["corner"] or "", "" if r["temp"] is None else r["temp"]] + [r["par"][k] for k, _ in par] + [q.get(k, "FAILED") for k in keys])
+        cell_ = lambda q, k: eng(q[k]) if k in q else "FAILED"
+        bad = sum(k not in q for q, _ in res for k in keys)
+        if len(runs) <= 6:
+            wid = max([12] + [len(r["label"]) + 2 for r in runs])
+            cmpv = len(views) > 1 and len(runs) == len(views)
+            print("\n%-14s" % "measure" + "".join("%*s" % (wid, r["label"]) for r in runs) + ("%*s" % (wid, "change") if cmpv else ""))
+            for k in keys:
+                row = "%-14s" % k + "".join("%*s" % (wid, cell_(q, k)) for q, _ in res)
+                x, y = res[0][0].get(k), res[-1][0].get(k)
+                if cmpv and x and y is not None:
+                    row += "%*s" % (wid, "%+.1f%%" % ((y / x - 1) * 100))
+                print(row)
+            if cmpv:
+                print("(change: %s against %s)" % (runs[-1]["label"], runs[0]["label"]))
+        else:
+            wid = max(len(r["label"]) for r in runs) + 2
+            print("\n%-*s" % (wid, "run") + "".join("%12s" % k for k in keys))
+            for r, (q, _) in zip(runs, res):
+                print("%-*s" % (wid, r["label"]) + "".join("%12s" % cell_(q, k) for k in keys))
+            print("\n%-14s %12s  %-*s %12s  %s" % ("measure", "min", wid, "at", "max", "at"))
+            for k in keys:
+                x = [(q[k], r["label"]) for r, (q, _) in zip(runs, res) if k in q]
+                if x:
+                    print("%-14s %12s  %-*s %12s  %s" % (k, eng(min(x)[0]), wid, min(x)[1], eng(max(x)[0]), max(x)[1]))
+        print("Units: V, A, s, W, J. f=1e-15 p=1e-12 n=1e-9 u=1e-6 m=1e-3")
+
+    # errors, once each, with what to look at
+    seen = {}
+    for r, (q, log) in zip(runs, res):
+        for l in log.splitlines():
+            if re.search(r"\berror\b|failed|singular|too small|undefined parameter|no simulations run|TIMEOUT", l, re.I) and not re.search(r"=\s*failed\s*$|^Note: .*Compat|^\s*Cannot compute", l, re.I):
+                l = l.strip()[:200]
+                if re.match(r"\.meas", l) or "interrupted due to" in l or "fatal error in ngspice" in l or "stepping failed" in l or "solution failed" in l:
+                    continue
+                seen.setdefault(l, r["label"])
+    ok = [r for r in runs if os.path.isfile(os.path.join(dt, r["tag"] + ".raw"))]
+    if seen or len(ok) < len(runs) or bad:
+        print("\nPROBLEMS")
+        for l, where in list(seen.items())[:12]:
+            print("  [%s] %s" % (where, l))
+            for rx, h in HINTS:
+                if re.search(rx, l, re.I):
+                    print("      -> " + h); break
+        for r in runs:
+            if r not in ok:
+                print("  [%s] no result was written, read %s" % (r["label"], os.path.join(dt, r["tag"] + ".log")))
+        if bad:
+            print("  %d measurement(s) FAILED. FAILED means the event was not found, not zero." % bad)
+
+    # charts: one per line of plots for a single run; one per signal, all runs together, for several runs
+    if ok:
+        few = ok[:8]
+        pn = {}
+        def plotname(f):
+            with open(f, "rb") as h:
+                for raw in h:
+                    if raw.startswith(b"Plotname:"):
+                        t = raw.decode("latin1").lower()
+                        return "tran" if "transient" in t else "ac" if "ac analysis" in t else "op" if "operating" in t else "dc"
+            return "tran"
+        kind = plotname(os.path.join(dt, few[0]["tag"] + ".raw"))
+        xl = {"tran": "s", "dc": "sweep", "ac": "Hz"}.get(kind, "")
+        pre = lambda e, k: re.sub(CORE, lambda m: "%s%d.%s" % (kind, k, m.group(0)), e, flags=re.I)
+        unit = lambda e: "V" if "i(" not in e.lower() else "A" if "v(" not in e.lower() else "V, A"
+        charts = []
+        if len(few) == 1:
+            for n, e in enumerate(plots, 1):
+                e, _, extra = re.split(r"(\s)(?=(?:xlimit|ylimit|title|xlabel|ylabel|vs)\b)", e, maxsplit=1, flags=re.I) if re.search(r"\s(xlimit|ylimit|title|xlabel|ylabel|vs)\b", e, re.I) else (e, "", "")
+                if extra and re.search(r"title|xlabel|ylabel", extra, re.I):
+                    extra = " ".join(re.findall(r"(?:xlimit|ylimit)\s+\S+\s+\S+", extra, re.I))
+                charts.append(("wave%d" % n, pre(e, 1), "%s: %s" % (name, few[0]["label"]), xl, unit(e), pre(extra, 1)))
+        else:
+            sig = list(dict.fromkeys(m.lower() for e in plots for m in re.findall(CORE, e, re.I)))
+            key = "  ".join("%s%d=%s" % (kind, k + 1, r["label"]) for k, r in enumerate(few))
+            lim = next((" ".join(re.findall(r"xlimit\s+\S+\s+\S+", e, re.I)) for e in plots if "xlimit" in e.lower()), "")
+            for x in sig:
+                charts.append(("wave_" + re.sub(r"\W+", "_", x).strip("_"), " ".join("%s%d.%s" % (kind, k + 1, x) for k in range(len(few))), "%s %s:  %s" % (name, x, key), xl, unit(x), lim))
+        for f in glob.glob(os.path.join(wd, "wave*.svg")):
+            os.remove(f)
+        if kind != "op" and charts:
+            S.ng_charts(wd, name, ["details/%s.raw" % r["tag"] for r in few], charts)
+        if len(ok) > 8:
+            print("  (charts show the first 8 of %d runs)" % len(ok))
+        if keys:
+            print("  Table:             %s.csv" % name)
+        print("  ngspice output:    details/<run>.log   deck: details/<run>.cir")
+    S.log_ngspice(wd, [r["tag"] for r in runs])
+    sys.exit(1 if bad or len(ok) < len(runs) or any(re.search("error|too small|singular", l, re.I) for l in seen) else 0)
+
+
+main()

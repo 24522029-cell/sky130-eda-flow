@@ -206,6 +206,8 @@ class via_auto(pya.PCellDeclarationHelper):
         self.param("ny", self.TypeInt, "ny (0 = auto)", default=0)
         self._types = []
         for j, nm in ((0, "MCON"), (1, "VIA1"), (2, "VIA2"), (3, "VIA3"), (4, "VIA4")):
+            if not hasattr(pya, "ViaType"):  # KLayout &lt; 0.30.4 has no via tool; the PCell itself still works
+                break
             vt = pya.ViaType(nm, "%s-%s-%s" % (NAMES[j], CUTS[j][0], NAMES[j + 1]))
             vt.bottom = pya.LayerInfo(*METALS[j][1])
             vt.cut = pya.LayerInfo(*CUTS[j][1])
@@ -354,6 +356,19 @@ class SKY130_VIA_Lib(pya.Library):
         self.register(LIB_NAME)
 
 
+
+def _bind_via_keys():
+    """Via tool keys: U = one layer up, L = one layer down (never ask), next to KLayout's own O. Keys set by the user win."""
+    try:
+        menu = pya.Application.instance().main_window().menu()
+        for path, key in (("@secrets.via_up", "U"), ("@secrets.via_down", "L")):
+            if menu.is_valid(path) and not menu.action(path).effective_shortcut():
+                menu.action(path).default_shortcut = key
+    except AttributeError:
+        pass        # no GUI (batch mode, Python module) or KLayout without the via tool
+
+
 SKY130_VIA_Lib()
+_bind_via_keys()
 </text>
 </klayout-macro>

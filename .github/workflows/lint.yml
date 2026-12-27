@@ -8,8 +8,8 @@ jobs:
       - name: shellcheck
         run: |
           sudo apt-get update && sudo apt-get install -y shellcheck
-          shellcheck -x -S warning install/*.sh tools/*.sh tests/*.sh flow/check_cell flow/check_all flow/klayout-sky130 || true
-          bash -n install/*.sh tools/*.sh tests/*.sh flow/check_cell flow/check_all
+          shellcheck -x -S warning install/*.sh tools/*.sh tests/*.sh flow/check_cell flow/check_all flow/new_cell flow/netlist flow/run_drc flow/run_lvs flow/run_pex flow/lib/*.sh flow/klayout-sky130 || true
+          bash -n install/*.sh tools/*.sh tests/*.sh flow/check_cell flow/check_all flow/new_cell flow/netlist flow/run_drc flow/run_lvs flow/run_pex flow/lib/*.sh
       - name: python syntax
         run: python3 -m py_compile tests/*.py tools/*.py klayout/src/*.py flow/lib/*.py
       - name: PCell geometry checks (pip klayout, no PDK needed)

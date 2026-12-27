@@ -49,8 +49,29 @@ def subckt_ports(netlist, cell):
     die("%s has no '.subckt %s' (found: %s)" % (netlist, cell, ", ".join(names) or "no .subckt at all"))
 
 
+def pex_wrapper(ports, top, pex, out):
+    """Write .subckt <top> <ports> that calls the netlist extracted by magic, pins matched by name. Returns messages."""
+    txt = re.sub(r"\n\+", " ", open(pex, encoding="utf-8", errors="replace").read())
+    subs = re.findall(r"^\s*\.subckt\s+(\S+)[ \t]*(.*)$", txt, re.M | re.I)
+    if not subs:
+        die("no .subckt in " + pex)
+    pname, pports = subs[-1][0], subs[-1][1].split()
+    low = {p.lower(): p for p in ports}
+    extra = [p for p in pports if p.lower() not in low]
+    miss = [p for p in ports if p.lower() not in {q.lower() for q in pports}]
+    with open(out, "w", encoding="utf-8") as f:
+        f.write("* post-layout netlist of %s, extracted cell %s\n.include %s\n" % (top, pname, os.path.abspath(pex)))
+        f.write(".subckt %s %s\nXpex %s %s\n.ends\n" % (top, " ".join(ports), " ".join(low.get(p.lower(), "0") for p in pports), pname))
+    msg = []
+    if extra:
+        msg.append("Pins only in the layout (tied to 0): " + " ".join(extra))
+    if miss:
+        msg.append("WARNING: schematic pins missing in the layout: " + " ".join(miss))
+    return msg
+
+
 def pick_netlist(conf, view, override=None):
-    """view: pre = schematic; c / rc = post-layout, produced by check_cell."""
+    """view: pre = schematic; c / rc = post-layout, produced by run_pex or check_cell."""
     if override:
         return os.path.abspath(override)
     if view == "pre":
@@ -58,7 +79,7 @@ def pick_netlist(conf, view, override=None):
     name = conf["NAME"]
     p = os.path.join(conf["DIR"], conf.get("OUT") or "results/" + name, "dut_post_%s.spice" % view)
     if not os.path.isfile(p):
-        die("%s not found: run check_cell first (with TB= set in the .conf)" % p)
+        die("%s not found: run run_pex first" % p)
     return p
 
 
@@ -112,7 +133,7 @@ def add_pvt_args(ap, pvt_default):
     ap.add_argument("-v", "--vdd", help="supply voltages, e.g. 1.62,1.8,1.98 or 1.6:2.0:0.1")
     ap.add_argument("-t", "--temp", help="temperatures, e.g. -40,27,125 (write -t=-40,27,125)")
     ap.add_argument("--view", choices=["pre", "c", "rc"], default="pre",
-                    help="pre: schematic (default); c / rc: post-layout, run check_cell first")
+                    help="pre: schematic (default); c / rc: post-layout, run run_pex first")
     ap.add_argument("-s", "--netlist", help="use this netlist instead of the one in the .conf")
     ap.add_argument("-j", "--jobs", type=int, default=max(1, (os.cpu_count() or 2) // 2))
     ap.set_defaults(pvt_default=pvt_default)

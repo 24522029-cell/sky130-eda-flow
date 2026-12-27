@@ -3,6 +3,8 @@
 Tài liệu này nói cách thao tác trên từng công cụ, dùng cho mọi thiết kế. Trong các lệnh, thay `MYCELL` bằng tên cell của bạn.
 
 - Quy trình từ đầu đến cuối: [HUONG_DAN_THIET_KE.md](HUONG_DAN_THIET_KE.md)
+- Vẽ symbol, testbench và mô phỏng: [HUONG_DAN_TESTBENCH.md](HUONG_DAN_TESTBENCH.md)
+- DRC, LVS, đọc lỗi, trích RC: [HUONG_DAN_DRC_LVS_RC.md](HUONG_DAN_DRC_LVS_RC.md)
 - netgen, kiểm tra logic, DC, tỉ lệ Wp/Wn và PVT: [HUONG_DAN_KIEM_TRA.md](HUONG_DAN_KIEM_TRA.md)
 
 Mỗi terminal mới đã tự nạp môi trường qua `~/.bashrc`. Nếu chưa, chạy `source ~/sky130-eda-flow/env/sky130.env`.
@@ -49,7 +51,7 @@ Tham số của mọi PCell transistor:
 | `mcon` | li1 ↔ met1 | Đưa source/drain/cổng lên met1 |
 | `via`, `via2`, `via3`, `via4` | met1↔met2, met2↔met3, met3↔met4, met4↔met5 | Đổi lớp dây |
 | `via_stack` | Lớp `bottom` tới lớp `top` bất kỳ | Đi qua nhiều lớp trong một lần đặt |
-| `via_auto` | Tùy loại via | Dùng cho công cụ via tự động của KLayout (phím `O`), không cần đặt tay |
+| `via_auto` | Tùy loại via | Dùng cho công cụ via tự động (mục 3.4), không cần đặt tay |
 | `licon_ptap` | Đế p ↔ li1 | Nối đế vào **VSS** |
 | `licon_ntap` | Giếng n ↔ li1 | Nối nwell vào **VDD** |
 | `licon_poly` | Poly ↔ li1 | Tiếp xúc cổng thêm |
@@ -103,7 +105,7 @@ Chữ in hoa trong bảng chỉ là tên phím; chỉ giữ Shift khi bảng ghi
 ```bash
 netlist MYCELL.sch
 ```
-Lệnh tạo `MYCELL.spice` cạnh file `.sch`. Netlist đúng có dòng `.subckt MYCELL <các chân>`. Lệnh tự báo lỗi nếu thiếu symbol.
+Lệnh tạo `MYCELL.spice` cạnh file `.sch`. Netlist đúng có dòng `.subckt MYCELL <các chân>`. Lệnh tự báo lỗi nếu thiếu symbol. Netlist này dùng cho LVS; testbench được xuất riêng, xem [HUONG_DAN_TESTBENCH.md](HUONG_DAN_TESTBENCH.md).
 
 ---
 
@@ -135,20 +137,44 @@ Tạo mới bằng **File → New Layout**: Technology `sky130`, Top cell `MYCEL
 | met1 | 68/20 | 68/5 | 0.14 |
 | met2 | 69/20 | 69/5 | 0.14 |
 
-### 3.4. Dùng cell đã vẽ trong layout khác
+### 3.4. Đặt via tự động
+Khi đang vẽ dây, bạn đổi lớp bằng một phím: KLayout tự đặt đúng via và chuyển sang lớp mới để vẽ tiếp.
+
+1. Bấm nút **Path**, chọn lớp bắt đầu ở bảng Layers (ví dụ `met1.drawing`).
+2. Ở **Tool Options**, đặt **Width** không nhỏ hơn bề rộng tối thiểu của các lớp sẽ đi qua (xem bảng mục 3.3). Bề rộng này giữ nguyên khi đổi lớp.
+3. Nhấp điểm đầu, kéo chuột tới chỗ muốn đổi lớp rồi nhấn phím:
+
+| Phím | Việc |
+|---|---|
+| `U` | Lên một lớp: poly → li1 → met1 → met2 → met3 → met4 → met5 |
+| `L` | Xuống một lớp |
+| `O` | Hỏi muốn đi lên hay xuống |
+
+4. Kéo tiếp trên lớp mới. Nhấn `Enter` hoặc nhấp đúp để kết thúc, `Esc` để hủy.
+
+- Phím chỉ có tác dụng khi con trỏ nằm trong vùng vẽ. Tắt Caps Lock.
+- Nếu chỉ thấy khung rỗng ở chỗ via, nhấn `*` để hiện mọi tầng phân cấp.
+- Muốn nhiều lỗ via: chọn via, nhấn `Q`, tăng `nx`, `ny`.
+- Đi từ diff hoặc tap lên li1 không có trong công cụ này: dùng `licon_*` trong `SKY130_VIA`.
+- Đổi phím: **File → Setup → Customize Menu**, tìm `via_up`, `via_down`.
+- Cần KLayout 0.30.4 trở lên; bộ cài tự cài bản phù hợp cho Ubuntu 22.04, 24.04 và 26.04.
+
+### 3.5. Dùng cell đã vẽ trong layout khác
 1. **File → Import → Other Files Into Current**, chọn file `.gds` của cell con.
 2. Bấm **Instance**, để Library là layout hiện tại, chọn cell vừa nhập.
 3. Đặt sao cho các ray VDD và VSS thẳng hàng. Top cell vẫn phải trùng tên với `.subckt` của mạch lớn.
 
-### 3.5. Xem lỗi do `check_cell` báo
-- **DRC:** **Tools → Marker Browser**, mở `results/MYCELL/drc_klayout.lyrdb`, bấm từng lỗi để nhảy tới vị trí.
-- **LVS:** **Tools → Netlist Browser**, mở `results/MYCELL/lvs_klayout.lvsdb`.
+### 3.6. Chạy và xem lỗi DRC, LVS
+- Chạy thẳng trong KLayout: menu **Efabless sky130 → Run DRC (Full)** hoặc **Run LVS**.
+- Xem lại kết quả của `run_drc`, `run_lvs`, `check_cell`:
+  - **DRC:** **Tools → Marker Browser**, mở `results/MYCELL/drc_klayout.lyrdb`, bấm từng lỗi để nhảy tới vị trí.
+  - **LVS:** **Tools → Netlist Browser**, mở `results/MYCELL/lvs_klayout.lvsdb`.
 
 ---
 
 ## 4. magic
 
-`check_cell` đã tự chạy magic. Mở magic bằng tay khi cần tìm nguyên nhân lỗi.
+`run_drc`, `run_lvs`, `run_pex` đã tự chạy magic. Mở magic bằng tay khi cần tìm nguyên nhân lỗi.
 
 ### 4.1. Mở
 ```bash
@@ -195,6 +221,7 @@ ext2spice -o MYCELL_layout.spice
 ```
 
 ### 4.5. Trích tụ ký sinh
+Làm tiếp ngay sau mục 4.4:
 ```tcl
 ext2spice lvs
 ext2spice cthresh 0
@@ -202,7 +229,7 @@ ext2spice subcircuit top on
 ext2spice -o MYCELL_pex.spice
 quit -noprompt
 ```
-Các dòng `C0`, `C1`... trong file là tụ ký sinh. Muốn có cả điện trở, dùng `check_cell`.
+Các dòng `C0`, `C1`... trong file là tụ ký sinh. Muốn có cả điện trở, dùng `run_pex`, hoặc làm tay theo [HUONG_DAN_DRC_LVS_RC.md](HUONG_DAN_DRC_LVS_RC.md), mục 3.2.
 
 ---
 
@@ -210,7 +237,8 @@ Các dòng `C0`, `C1`... trong file là tụ ký sinh. Muốn có cả điện t
 
 | Triệu chứng | Nguyên nhân | Cách sửa |
 |---|---|---|
-| Không thấy `SKY130_FA` / `SKY130_VIA` | Chưa nạp môi trường, hoặc KLayout cũ hơn 0.30 | `source env/sky130.env`, kiểm tra `klayout -v` |
+| Nhấn `U`, `L`, `O` không có gì xảy ra | KLayout cũ hơn 0.30.4, đang bật Caps Lock, hoặc chưa ở chế độ Path | Kiểm tra `klayout -v`; nâng cấp: `bash install/install_eda.sh --only klayout` |
+| Không thấy `SKY130_FA` / `SKY130_VIA` | Chưa nạp môi trường | `source env/sky130.env`, kiểm tra `klayout -v` |
 | KLayout chỉ hiện khung rỗng | Chưa hiện các tầng dưới | Nhấn `*` rồi `F2` |
 | magic báo `LU.2`, `LU.3` hoặc `nwell.4` | Thiếu tiếp xúc thân gần transistor | Bật `Bulk tap` hoặc đặt `licon_ptap` / `licon_ntap` |
 | magic báo `poly.1b` | `pfet_01v8_lvt` có L < 0.35 | Tăng L lên 0.35 trở lên |

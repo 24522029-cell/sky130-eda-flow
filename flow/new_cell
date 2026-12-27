@@ -1,9 +1,12 @@
 #!/usr/bin/env bash
-# new_cell <NAME> "<inputs>" "<outputs>"  : create designs/<NAME> with a config file, a truth table and a testbench.
+# new_cell <NAME> "<inputs>" "<outputs>"  : create designs/<NAME> with a config file and an empty truth table.
 # Example: new_cell MYCELL "A B" "Y"
+# The schematic, symbol, testbench (tb_<NAME>.sch) and layout are drawn by you.
+# new_cell --tb ... also writes tb_<NAME>.spice, a text testbench for sim_pvt (optional).
 set -eu
 HERE="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"; T="$HERE/../templates"
-[ $# -eq 3 ] || { sed -n 2,3p "$0"; exit 1; }
+TB=0; [ "${1:-}" = --tb ] && { TB=1; shift; }
+[ $# -eq 3 ] || { sed -n 2,5p "$0"; exit 1; }
 N="$1"; read -ra I <<<"$2"; read -ra O <<<"$3"
 for x in "$N" "${I[@]}" "${O[@]}"; do [[ "$x" =~ ^[A-Za-z][A-Za-z0-9_]*$ ]] || { echo "Invalid name: '$x' (letters, digits and _ only)"; exit 1; }; done
 [ ${#I[@]} -ge 1 ] && [ ${#O[@]} -ge 1 ] || { echo "At least one input and one output are needed"; exit 1; }
@@ -13,6 +16,8 @@ mkdir -p "$D"
 sed "s/@CELL@/$N/g" "$T/cell.conf" > "$D/$N.conf"
 { sed "s/@CELL@/$N/g" "$T/cell.logic"; echo "${I[*]} | ${O[*]}"
   n=${#I[@]}; if [ "$n" -le 6 ]; then for ((r=0; r<(1<<n); r++)); do l=""; for ((k=n-1; k>=0; k--)); do l+="$(( (r>>k)&1 )) "; done; echo "$l| ${O[*]//*/-}"; done; fi; } > "$D/$N.logic"
+if [ $TB = 1 ]; then
+echo "TB=tb_$N.spice        # text testbench for sim_pvt and check_cell" >> "$D/$N.conf"
 SIDE=""; for x in "${I[@]:1}"; do SIDE+="V_$x n_$x 0 {SUP}"$'\n'; done
 LOADS=""; for x in "${O[@]}"; do LOADS+="C_$x n_$x 0 {CLOAD}"$'\n'; done
 PINS=""; for x in "${I[@]}" "${O[@]}"; do PINS+="n_$x "; done
@@ -20,5 +25,6 @@ while IFS= read -r l; do
   case "$l" in @SIDE@) printf '%s' "$SIDE";; @LOADS@) printf '%s' "$LOADS";;
   *) l="${l//@CELL@/$N}"; l="${l//@IN@/${I[0]}}"; l="${l//@OUT@/${O[0]}}"; l="${l//@PINS@/$PINS}"; l="${l//@PORTS@/${I[*]} ${O[*]} VDD VSS}"; printf '%s\n' "$l";; esac
 done < "$T/tb_cell.spice" > "$D/tb_$N.spice"
+fi
 echo "Created $D:"; ls "$D"
-echo "Next: draw $N.sch (xschem) and $N.gds (KLayout), fill in the output columns of $N.logic."
+echo "Next: fill in the output columns of $N.logic, then draw $N.sch and $N.sym in xschem."

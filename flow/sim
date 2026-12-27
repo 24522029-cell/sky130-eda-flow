@@ -2,20 +2,21 @@
 """Interactive front end: asks for the simulation parameters, runs, draws the charts, writes the log.
 
   sim CELL.conf                 choose a simulation, then answer the questions (Enter keeps the value in brackets)
-  sim CELL.conf ratio           go straight to one simulation: logic, tran, dc, ratio, pvt
+  sim CELL.conf tb              run your xschem testbench (tb_*.sch): views, corners, values of its .param lines
+  sim CELL.conf ratio           go straight to one simulation: tb, logic, tran, dc, ratio, pvt
   sim CELL.conf ratio -y        run with the saved parameters, no questions
   sim CELL.conf ratio --show    print the saved parameters and the equivalent command, do not run
 
 Parameters are saved in CELL.sim next to CELL.conf. You can also edit that file by hand.
 """
-import argparse, configparser, os, re, shlex, subprocess, sys
+import argparse, configparser, glob, os, re, shlex, subprocess, sys
 HERE = os.path.dirname(os.path.realpath(__file__))
 sys.path.insert(0, os.path.join(HERE, "lib"))
 import simlib as S
 
-KINDS = [("logic", "Logic check against the truth table"), ("tran", "Transient: your own input waveforms"),
+KINDS = [("tb", "Your own testbench drawn in xschem (tb_*.sch)"), ("logic", "Logic check against the truth table"), ("tran", "Transient: your own input waveforms"),
          ("dc", "DC transfer curve, switching threshold, noise margins"), ("ratio", "Wp/Wn sweep: DC, rise/fall time, delay"),
-         ("pvt", "Delay and power over PVT corners (your testbench)")]
+         ("pvt", "Delay and power over PVT corners (text testbench, TB= in the .conf)")]
 
 
 def number(lo=None, hi=None):
@@ -74,11 +75,21 @@ def side_set(ins):
 
 def questions(kind, conf):
     """[(key, option, question, default, check)]"""
+    if kind == "tb":
+        txt = open(conf["XTB"], encoding="utf-8", errors="replace").read()
+        opt = lambda chk: lambda s: "auto" if s.lower() == "auto" else chk(s)
+        vals = lambda s: ",".join(spice(w.strip()) for w in s.split(","))
+        views = lambda s: ",".join(one_of(["pre", "c", "rc"])(w.strip()) for w in s.split(","))
+        return ([("view", "--view", "Netlists to compare: pre (schematic), c, rc (post-layout, run run_pex first)", "pre", views)]
+                + [("param_" + n, None, "Testbench parameter %s, one value or a list like %s" % (n, v), v, vals)
+                   for n, v in re.findall(r"^\s*\.param\s+(\w+)\s*=\s*([-+0-9.][^\s\"{}']*)\s*$", txt, re.M | re.I)]
+                + [("corner", "-c", "Process corners (tt,ss,ff,sf,fs or all; auto = as drawn)", "auto", opt(corners)),
+                   ("temp", "-t", "Temperature [C], list or start:stop:step (auto = as drawn)", "auto", opt(numlist(-60, 200)))])
     ins, outs, _ = S.read_table(conf.get("LOGIC"), need_out=False)
     pvt = [("corner", "-c", "Process corners (tt,ss,ff,sf,fs or all)", "all" if kind == "pvt" else "tt", corners),
            ("vdd", "-v", "Supply voltage VDD [V], list or start:stop:step", "1.62,1.8,1.98" if kind == "pvt" else "1.8", numlist(0.3, 5.5)),
            ("temp", "-t", "Temperature [C], list or start:stop:step", "-40,27,125" if kind == "pvt" else "27", numlist(-60, 200))]
-    view = [("view", "--view", "Netlist: pre (schematic), c or rc (post-layout, run check_cell first)", "pre", one_of(["pre", "c", "rc"]))]
+    view = [("view", "--view", "Netlist: pre (schematic), c or rc (post-layout, run run_pex first)", "pre", one_of(["pre", "c", "rc"]))]
     io = [("in", "--in", "Input pin to drive (%s)" % " ".join(ins), ins[0], one_of(ins)), ("out", "--out", "Output pin to measure (%s)" % " ".join(outs), outs[0], one_of(outs))]
     if len(ins) > 1:
         io.append(("set", "--set", "Level of the other inputs, e.g. %s=1 (auto = from the truth table)" % ins[1], "auto", side_set(ins)))
@@ -104,19 +115,22 @@ def questions(kind, conf):
                      ("vdd", "-v", "Supply voltage VDD [V]", "1.8", number(0.3, 5.5)), ("temp", "-t", "Temperature [C]", "27", number(-60, 200))]
     tb = conf.get("TB")
     if not tb or not os.path.isfile(tb):
-        S.die("testbench not found (TB= in the .conf file)")
+        S.die("no text testbench (TB= in the .conf file). Use: sim %s.conf tb" % conf["NAME"])
     names = {"CLOAD": "Output load CLOAD", "TSLEW": "Input edge time TSLEW", "THALF": "Half period THALF"}
     q = [("param_" + m.group(1), None, names.get(m.group(1).upper(), "Testbench parameter " + m.group(1)) + ", e.g. " + m.group(2), m.group(2), spice)
          for m in re.finditer(r"^\s*\.param\s+(\w+)\s*=\s*([^\s{}']+)\s*$", open(tb, encoding="utf-8").read(), re.M | re.I) if m.group(1).upper() != "SUP"]
     return q + pvt + view
 
 
-def command(kind, conf_path, qs, val):
-    cmd = ["sim_" + kind, conf_path]
+def command(kind, conf, conf_path, qs, val):
+    cmd = ["run_tb", conf["XTB"], "--dut", conf["TOP"]] if kind == "tb" else ["sim_" + kind, conf_path]
     if kind == "tran":
         cmd += ["--wave", ",".join("%s=%s" % (k[5:], val[k]) for k, *_ in qs if k.startswith("wave_"))]
     par = [(k[6:], val[k]) for k, *_ in qs if k.startswith("param_")]
-    if par:
+    if kind == "tb":
+        for x in par:
+            cmd += ["-p", "%s=%s" % x]
+    elif par:
         cmd += ["-p", ",".join("%s=%s" % x for x in par)]
     if kind == "ratio":
         cmd += ["--fo", val["load"][2:]] if val["load"].startswith("fo") else ["--load", val["load"]]
@@ -167,6 +181,21 @@ def main():
         while not kind:
             x = ask("Choose 1-%d: " % len(KINDS))
             kind = KINDS[int(x) - 1][0] if x.isdigit() and 1 <= int(x) <= len(KINDS) else x if x in dict(KINDS) else None
+    if kind == "tb":
+        tbs = sorted(glob.glob(os.path.join(conf["DIR"], "tb_*.sch")))
+        if not tbs:
+            S.die("no tb_*.sch in %s. Draw a testbench in xschem first (docs/HUONG_DAN_TESTBENCH.md)" % conf["DIR"])
+        conf["XTB"] = tbs[0]
+        old = ini.get(kind, "file", fallback="")
+        if quiet and len(tbs) > 1:
+            conf["XTB"] = next((t for t in tbs if os.path.basename(t) == old), tbs[0])
+        elif len(tbs) > 1:
+            for n, t in enumerate(tbs, 1):
+                print("  %d) %s" % (n, os.path.basename(t)))
+            x = ""
+            while not (x.isdigit() and 1 <= int(x) <= len(tbs)):
+                x = ask("Testbench 1-%d: " % len(tbs))
+            conf["XTB"] = tbs[int(x) - 1]
     rc = 0
     while True:
         qs, saved, val = questions(kind, conf), dict(ini[kind]) if ini.has_section(kind) else {}, {}
@@ -187,12 +216,12 @@ def main():
                     cur = new; break
                 print("    Invalid: " + err)
             val[q[0]] = cur
-        cmd = command(kind, path, qs, val)
+        cmd = command(kind, conf, path, qs, val)
         line = " ".join(shlex.quote(c) for c in cmd)
         if a.show:
             print("\n".join("%-14s = %s" % x for x in val.items()) + "\n\nCommand: " + line); return
         if not quiet:
-            ini[kind] = val
+            ini[kind] = dict(val, file=os.path.basename(conf["XTB"])) if kind == "tb" else val
             with open(store, "w", encoding="utf-8") as f:
                 f.write("# Simulation parameters of %s, written by 'sim'. Edit by hand if you like, then run: sim %s %s -y\n" % (conf["TOP"], os.path.basename(path), kind))
                 ini.write(f)

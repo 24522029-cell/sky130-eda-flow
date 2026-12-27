@@ -1,0 +1,3 @@
+#!/usr/bin/env bash
+# run_lvs [CELL.conf]   details: run_lvs -h
+exec bash "$(dirname "$(readlink -f "$0")")/lib/step.sh" lvs "$@"

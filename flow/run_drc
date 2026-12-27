@@ -1,0 +1,3 @@
+#!/usr/bin/env bash
+# run_drc [CELL.conf]   details: run_drc -h
+exec bash "$(dirname "$(readlink -f "$0")")/lib/step.sh" drc "$@"

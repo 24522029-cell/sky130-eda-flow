@@ -21,7 +21,7 @@ Not covered by the available DRC deck (it has only width/spacing for lvtn/hvtp/h
 |---|---|
 | mcon, via, via2, via3, via4 | one cut level, `nx` x `ny` array, both metal pads |
 | via_stack | any `bottom` (li1..met4) to `top` (met1..met5), pad `w` x `h` um (0 = minimum), arrays in every level |
-| via_auto | KLayout automatic via tool (key `O`): MCON, VIA1, VIA2, VIA3, VIA4 |
+| via_auto | KLayout automatic via tool (keys `U` up, `L` down, `O` ask): MCON, VIA1, VIA2, VIA3, VIA4 |
 | licon_ndiff, licon_pdiff | licon on n+/p+ diff with nsdm/psdm (+ nwell for p) and li1; `met1` adds mcon + met1 |
 | licon_ptap, licon_ntap | substrate / well tap contact (+ nwell for n) |
 | licon_poly | poly contact with npc |

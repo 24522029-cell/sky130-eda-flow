@@ -11,7 +11,7 @@ Repo: https://github.com/24522029-cell/sky130-eda-flow
 | Mục | Yêu cầu |
 |---|---|
 | Hệ điều hành | Windows 11 (hoặc Windows 10 22H2) có WSL2 và WSLg |
-| Distro | Ubuntu 26.04 hoặc 24.04 (trên 24.04, bộ cài tự tải KLayout từ klayout.org) |
+| Distro | Ubuntu 26.04, 24.04 hoặc 22.04. Bộ cài tự tải KLayout chính thức từ klayout.org để có công cụ via tự động |
 | Ổ đĩa | Trống khoảng 35 GB (lúc build PDK dùng ~26 GB) |
 | Thời gian | Khoảng 1 giờ cho lần cài đầy đủ |
 | Quyền | Có `sudo` trong WSL, có Internet |
@@ -94,7 +94,7 @@ bash tests/run_pcell_tests.sh --drc
 
 Repo không kèm mạch làm sẵn. Bạn tự thiết kế cell của mình theo [HUONG_DAN_THIET_KE.md](HUONG_DAN_THIET_KE.md):
 ```bash
-new_cell MYCELL "A B" "Y"      # tạo thư mục designs/MYCELL với các file mẫu
+new_cell MYCELL "A B" "Y"      # tạo designs/MYCELL với file cấu hình và bảng chân trị trống
 ```
 
 Lệnh tắt cho người bảo trì repo:
@@ -111,7 +111,7 @@ make snapshot     # ghi lại phiên bản tool đang dùng
 ```
 install/    bộ cài theo module; versions.env chốt phiên bản
 env/        sky130.env: nạp PDK_ROOT, KLAYOUT_PATH, PATH
-flow/       new_cell, netlist, check_cell, check_all, sim, sim_logic, sim_tran, sim_dc, sim_ratio, sim_pvt
+flow/       new_cell, netlist, run_tb, run_drc, run_lvs, run_pex, check_cell, check_all, sim, sim_logic, sim_tran, sim_dc, sim_ratio, sim_pvt
 klayout/    thư viện PCell SKY130_FA và SKY130_VIA
 templates/  file mẫu mà new_cell dùng
 designs/    chỗ làm việc của bạn, git bỏ qua nội dung bên trong
@@ -132,6 +132,7 @@ docs/       tài liệu
 | Thanh công cụ ghi `(Default)`, không có thư viện sky130 | Mở KLayout không kèm công nghệ | Mở bằng `klayout -e -n sky130` |
 | Không thấy SKY130_FA / SKY130_VIA | Chưa nạp `KLAYOUT_PATH` | `source env/sky130.env`, kiểm tra `echo $KLAYOUT_PATH` |
 | Không thấy PCell Mabrains | Thiếu gdsfactory (bị bỏ qua im lặng) | `install_eda.sh --only klayout_conda` |
+| Bấm **Simulate** trong xschem không có gì hiện ra | Thiếu `xterm` | `sudo apt install -y xterm` |
 | Ổ C: đầy khi build PDK | WSL nằm trên C: | `wsl --export` rồi `wsl --import` sang ổ D: |
 | `gh auth login` không mở được trình duyệt | WSL không có trình duyệt | Mở tay `https://github.com/login/device` trên Windows rồi nhập mã |
 | xschem không thấy symbol sky130, hoặc báo "Please set netlisting mode" | `~/.xschem/xschemrc` thiếu hoặc là bản cũ | Xóa file đó rồi chạy `bash install/install_eda.sh --only env` |

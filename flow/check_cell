@@ -18,6 +18,7 @@
 #     -c  model corner (tt, ss, ff, sf, fs). Default tt
 #     -o  results folder. Default ./check_<TOP_CELL>
 #     -n  skip magic/netgen/extraction (KLayout DRC + LVS and pre-layout simulation only)
+#     -S  steps to run, comma separated: drc, lvs, pex, sim. Default: all. (run_drc, run_lvs, run_pex use this)
 #     -f  cell config file (<name>.conf) instead of -g/-t/-s/-b/-c/-o, e.g.:
 #           GDS=CELL.gds  TOP=CELL  SCH=CELL.spice  TB=tb_CELL.spice  CORNER=tt
 #         paths are relative to the .conf; default OUT = results/<name of the .conf>
@@ -26,14 +27,14 @@
 # Summary: <results>/summary.txt
 # =============================================================================
 set -u
-usage() { sed -n '2,29p' "$0" | sed 's/^# \{0,1\}//'; exit 1; }
+usage() { sed -n '2,30p' "$0" | sed 's/^# \{0,1\}//'; exit 1; }
 
-GDS= TOP= SCH= TB= CORNER=tt OUT= NOMAGIC=0 CONF=
-while getopts "g:t:s:b:c:o:f:nh" opt; do
+GDS= TOP= SCH= TB= CORNER=tt OUT= NOMAGIC=0 CONF= STEPS=drc,lvs,pex,sim
+while getopts "g:t:s:b:c:o:f:S:nh" opt; do
   case $opt in
     f) CONF=$OPTARG ;;
     g) GDS=$OPTARG ;; t) TOP=$OPTARG ;; s) SCH=$OPTARG ;; b) TB=$OPTARG ;;
-    c) CORNER=$OPTARG ;; o) OUT=$OPTARG ;; n) NOMAGIC=1 ;; *) usage ;;
+    c) CORNER=$OPTARG ;; o) OUT=$OPTARG ;; n) NOMAGIC=1 ;; S) STEPS=$OPTARG ;; *) usage ;;
   esac
 done
 if [ -n "$CONF" ]; then
@@ -49,13 +50,22 @@ fi
 abspath() { python3 -c 'import os,sys;print(os.path.abspath(os.path.expanduser(sys.argv[1])))' "$1"; }
 GDS=$(abspath "$GDS"); SCH=$(abspath "$SCH"); [ -n "$TB" ] && TB=$(abspath "$TB")
 OUT=$(abspath "${OUT:-./check_$TOP}")
-for f in "$GDS" "$SCH" ${TB:+"$TB"}; do [ -f "$f" ] || { echo "File not found: $f"; exit 1; }; done
+case ",$STEPS," in *,sim,*) ;; *) TB= ;; esac
+NEED=("$GDS"); [ "$STEPS" = drc ] || NEED+=("$SCH")      # DRC looks at the layout only
+[ -n "$TB" ] && [ ! -f "$TB" ] && [ "$STEPS" != sim ] && { echo "WARNING: testbench $TB (TB= in the .conf) not found, simulation skipped"; TB=; }
+for f in "${NEED[@]}" ${TB:+"$TB"}; do [ -f "$f" ] || { echo "File not found: $f"; exit 1; }; done
 
 export PDK_ROOT="${PDK_ROOT:-$HOME/eda_tools/pdk/share/pdk}"
 TECH="$PDK_ROOT/sky130A/libs.tech"
 KLAYOUT=${KLAYOUT:-klayout}
+HERE="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
+want() { case ",$STEPS," in *",$1,"*) return 0 ;; *) return 1 ;; esac; }
+for s in ${STEPS//,/ }; do case $s in drc|lvs|pex|sim) ;; *) echo "Unknown step: $s (use drc, lvs, pex, sim)"; exit 1 ;; esac; done
+explain() { python3 "$HERE/lib/explain.py" "$@" 2>&1; }
+show() { # $1 = step name, $2 = output of explain: first line is the verdict, the rest are details
+  stat "$1" "$(echo "$2" | head -1)"; echo "$2" | tail -n +2 | sed 's/^/     /' | tee -a "$SUM"; }
 mkdir -p "$OUT"; cd "$OUT" || exit 1
-SUM="$OUT/summary.txt"; : > "$SUM"
+SUM="$OUT/summary.txt"; [ "$STEPS" = drc,lvs,pex,sim ] || SUM="$OUT/summary_${STEPS//,/_}.txt"; : > "$SUM"
 note() { echo "$*" | tee -a "$SUM"; }
 stat() { printf "%-34s %s\n" "$1" "$2" | tee -a "$SUM"; }
 
@@ -65,29 +75,24 @@ note "SCH=$SCH  TB=${TB:--}  CORNER=$CORNER"
 note "PDK_ROOT=$PDK_ROOT"
 note "------------------------------------------------------------------"
 
-grep -qiE "^\.subckt[[:space:]]+$TOP([[:space:]]|$)" "$SCH" || \
+[ "$STEPS" = drc ] || grep -qiE "^\.subckt[[:space:]]+$TOP([[:space:]]|$)" "$SCH" || \
   note "WARNING: the schematic has no '.subckt $TOP' -> LVS will not match the cell name"
 
 # --------------------------------------------------------------- 1. DRC KLayout
+if want drc; then
+rm -f drc_klayout.lyrdb
 sed -E 's/^FEOL[[:space:]]*=[[:space:]]*false/FEOL = true/' "$TECH/klayout/drc/sky130A.lydrc" > drc_klayout.lydrc
 $KLAYOUT -b -r drc_klayout.lydrc -rd input="$GDS" -rd report="$OUT/drc_klayout.lyrdb" > drc_klayout.log 2>&1
 if [ -f drc_klayout.lyrdb ]; then
-  n=$(python3 - <<'PY'
-import xml.etree.ElementTree as ET
-from collections import Counter
-r=ET.parse("drc_klayout.lyrdb").getroot(); items=r.find("items")
-c=Counter(i.find("category").text.strip("'") for i in items) if items is not None else Counter()
-open("drc_klayout_errors.txt","w").write("".join("%s: %d\n"%kv for kv in c.most_common()))
-print(sum(c.values()))
-PY
-)
-  stat "1. DRC KLayout" "$([ "$n" = 0 ] && echo "PASS (0 errors)" || echo "FAIL ($n errors, see drc_klayout_errors.txt)")"
-  [ "$n" != 0 ] && sed 's/^/     /' drc_klayout_errors.txt | head -10 | tee -a "$SUM"
+  show "1. DRC KLayout" "$(explain drc-klayout drc_klayout.lyrdb "$TOP" drc_klayout_errors.txt)"
 else
-  stat "1. DRC KLayout" "ERROR (see drc_klayout.log)"
+  stat "1. DRC KLayout" "ERROR (see drc_klayout.log)"; grep -m3 -i error drc_klayout.log | sed 's/^/     /' | tee -a "$SUM"
+fi
 fi
 
 # --------------------------------------------------------------- 2. LVS KLayout
+if want lvs; then
+rm -f lvs_klayout.lvsdb
 $KLAYOUT -b -r "$TECH/klayout/lvs/sky130.lvs" -rd input="$GDS" -rd top_cell="$TOP" \
   -rd schematic="$SCH" -rd convert_subckts=true -rd scale=true \
   -rd report="$OUT/lvs_klayout.lvsdb" -rd target_netlist="$OUT/lvs_klayout_extracted.cir" > lvs_klayout.log 2>&1
@@ -98,12 +103,13 @@ elif grep -q "Netlists don't match" lvs_klayout.log; then
 else
   stat "2. LVS KLayout" "ERROR (see lvs_klayout.log)"; grep -m3 ERROR lvs_klayout.log | sed 's/^/     /' | tee -a "$SUM"
 fi
+fi
 
 # --------------------------------------------------------------- 3. magic
 PEX_OK=0
-if [ $NOMAGIC = 0 ]; then
+if [ $NOMAGIC = 0 ] && { want drc || want lvs || want pex; }; then
   FLAT="${TOP}_flat"
-  cat > magic_run.tcl <<EOF
+  { cat <<EOF
 crashbackups stop
 gds read $GDS
 load $TOP
@@ -111,100 +117,87 @@ flatten $FLAT
 load $FLAT
 select top cell
 port makeall
+set um [cif scale out]
+set f [open magic_scale.txt w]; puts \$f \$um; close \$f
+EOF
+    want drc && cat <<'EOF'
 drc style drc(full)
 drc on
 drc check
 drc catchup
-set f [open magic_drc.txt w]
-puts \$f "TOTAL [drc list count total]"
-foreach {why boxes} [drc listall why] { puts \$f "\$why : [llength \$boxes] place(s)" }
-close \$f
+set f [open magic_drc_raw.txt w]
+puts $f "TOTAL\t[drc list count total]"
+foreach {why boxes} [drc listall why] {
+  puts $f "RULE\t$why"
+  foreach b $boxes { set l BOX; foreach v $b { append l "\t[expr {$v * $um}]" }; puts $f $l }
+}
+close $f
+EOF
+    # LVS netlist: devices and connections only, no parasitics
+    want lvs && cat <<'EOF'
 extract path .
 extract all
 ext2spice lvs
 ext2spice subcircuit top on
 ext2spice -o magic_lvs.spice
-ext2spice lvs
-ext2spice cthresh 0
-ext2spice subcircuit top on
-ext2spice -o pex_c.spice
+EOF
+    # Parasitics. mindelay 0 and threshold 0: extract every net; by default magic skips nets below 1 ps, i.e. all of a small cell.
+    want pex && cat <<'EOF'
+extract path .
+extresist threshold 0
+extresist mindelay 0
 extract do resistance
 extract all
-ext2sim labels on
-ext2sim
-extresist tolerance 10
-extresist all
 ext2spice lvs
 ext2spice cthresh 0
-ext2spice extresist on
 ext2spice subcircuit top on
+ext2spice extresist off
+ext2spice -o pex_c.spice
+ext2spice extresist on
 ext2spice -o pex_rc.spice
-quit -noprompt
 EOF
+    echo "quit -noprompt"; } > magic_run.tcl
+  want drc && rm -f magic_drc_raw.txt magic_drc.txt
+  want lvs && rm -f magic_lvs.spice lvs_netgen.out
+  want pex && rm -f pex_c.spice pex_rc.spice dut_post_c.spice dut_post_rc.spice
   magic -dnull -noconsole -rcfile "$TECH/magic/sky130A.magicrc" magic_run.tcl > magic.log 2>&1
-  if [ -f magic_drc.txt ]; then
-    n=$(awk '/^TOTAL/{print $2}' magic_drc.txt)
-    stat "3a. DRC magic" "$([ "$n" = 0 ] && echo "PASS (0 errors)" || echo "FAIL ($n errors, see magic_drc.txt)")"
-    [ "$n" != 0 ] && grep -v TOTAL magic_drc.txt | sed 's/^/     /' | head -10 | tee -a "$SUM"
-  else
-    stat "3a. DRC magic" "ERROR (see magic.log)"
+  if want drc; then
+    if [ -f magic_drc_raw.txt ]; then show "3a. DRC magic" "$(explain drc-magic magic_drc_raw.txt magic_drc.txt)"
+    else stat "3a. DRC magic" "ERROR (see magic.log)"; fi
   fi
-  if [ -s pex_c.spice ] && [ -s pex_rc.spice ]; then
-    PEX_OK=1
-    nc=$(grep -c "^C" pex_c.spice); nr=$(grep -c "^R" pex_rc.spice)
-    ctot=$(awk '/^C/{v=$4; s=v; m=1; if(s~/f$/){m=1e-15} else if(s~/a$/){m=1e-18} else if(s~/p$/){m=1e-12}; sub(/[a-zA-Z]+$/,"",s); t+=s*m} END{printf "%.3f", t*1e15}' pex_c.spice)
-    stat "3b. Extraction (magic)" "OK: $nc capacitors (total ${ctot} fF), $nr resistors"
-  else
-    stat "3b. Extraction (magic)" "ERROR (see magic.log)"
+  if want pex; then
+    if [ -s pex_c.spice ] && [ -s pex_rc.spice ]; then
+      PEX_OK=1
+      nc=$(grep -c "^C" pex_c.spice); nr=$(grep -c "^R" pex_rc.spice); nc2=$(grep -c "^C" pex_rc.spice)
+      ctot=$(awk '/^C/{v=$4; s=v; m=1; if(s~/f$/){m=1e-15} else if(s~/a$/){m=1e-18} else if(s~/p$/){m=1e-12}; sub(/[a-zA-Z]+$/,"",s); t+=s*m} END{printf "%.3f", t*1e15}' pex_c.spice)
+      stat "3b. Extraction (magic)" "OK: C netlist $nc capacitors (total ${ctot} fF), RC netlist $nr resistors + $nc2 capacitors"
+      [ "$nr" = 0 ] && note "     WARNING: no resistor was extracted, the RC netlist equals the C netlist"
+      for k in c rc; do
+        msg=$(explain wrap "$SCH" "$TOP" "$OUT/pex_$k.spice" dut_post_$k.spice); [ $k = c ] && [ -n "$msg" ] && echo "$msg" | sed 's/^/     /' | tee -a "$SUM"
+      done
+    else
+      stat "3b. Extraction (magic)" "ERROR (see magic.log)"
+    fi
   fi
 
 # --------------------------------------------------------------- 4. netgen
-  if [ -s magic_lvs.spice ]; then
-    netgen -batch lvs "magic_lvs.spice $FLAT" "$SCH $TOP" \
-      "$TECH/netgen/sky130A_setup.tcl" lvs_netgen.out > lvs_netgen.log 2>&1
-    if grep -qi "property errors" lvs_netgen.out 2>/dev/null; then
-      stat "4. LVS netgen" "FAIL (connections match but W/L differ, see lvs_netgen.out)"
-    elif grep -q "Circuits match uniquely" lvs_netgen.out 2>/dev/null; then
-      stat "4. LVS netgen" "PASS (Circuits match uniquely)"
-    elif grep -qi "match" lvs_netgen.out 2>/dev/null; then
-      stat "4. LVS netgen" "FAIL ($(grep -iE 'do not match|mismatch' lvs_netgen.out | head -1), see lvs_netgen.out)"
+  if want lvs; then
+    if [ -s magic_lvs.spice ]; then
+      netgen -batch lvs "magic_lvs.spice $FLAT" "$SCH $TOP" \
+        "$TECH/netgen/sky130A_setup.tcl" lvs_netgen.out > lvs_netgen.log 2>&1
+      if [ -f lvs_netgen.out ]; then show "4. LVS netgen" "$(explain lvs-netgen lvs_netgen.out "$(cat magic_scale.txt 2>/dev/null || echo -)" lvs_netgen_errors.txt)"
+      else stat "4. LVS netgen" "ERROR (see lvs_netgen.log)"; fi
     else
-      stat "4. LVS netgen" "ERROR (see lvs_netgen.log)"
+      stat "4. LVS netgen" "ERROR (magic wrote no netlist, see magic.log)"
     fi
-  else
-    stat "4. LVS netgen" "SKIPPED (no magic netlist)"
   fi
-else
+elif [ $NOMAGIC = 1 ]; then
   stat "3-4. magic / netgen" "SKIPPED (-n)"
 fi
 
 # --------------------------------------------------------------- 5. ngspice
-if [ -n "$TB" ]; then
-  # wrapper: .subckt TOP <schematic pins> calls the extracted netlist, pins matched by name
-  mk_wrap () {  # $1 = file pex, $2 = file wrapper
-    python3 - "$SCH" "$TOP" "$1" "$2" <<'PY'
-import re, sys
-sch, top, pex, out = sys.argv[1:5]
-def subckts(path):
-    txt = open(path).read().replace("\n+", " ")
-    return {m.group(1): m.group(2).split() for m in re.finditer(r"^\.subckt\s+(\S+)\s*(.*)$", txt, re.M | re.I)}
-sp = subckts(sch); pp = subckts(pex)
-key = {k.lower(): k for k in sp}
-ports = sp[key[top.lower()]]
-pname, pports = list(pp.items())[-1]
-low = {p.lower(): p for p in ports}
-conn, notes = [], []
-for p in pports:
-    if p.lower() in low: conn.append(low[p.lower()])
-    else: conn.append("0"); notes.append(p)
-miss = [p for p in ports if p.lower() not in {q.lower() for q in pports}]
-with open(out, "w") as f:
-    f.write("* parasitic wrapper: %s -> %s\n.include %s\n" % (pname, top, pex))
-    f.write(".subckt %s %s\nXpex %s %s\n.ends\n" % (top, " ".join(ports), " ".join(conn), pname))
-if notes: print("pins only in the layout (tied to 0/substrate):", " ".join(notes))
-if miss:  print("WARNING schematic pins missing in the layout:", " ".join(miss))
-PY
-  }
+if ! want sim; then :
+elif [ -n "$TB" ]; then
   run_sim () {  # $1 = name, $2 = file netlist DUT
     { echo "* $1 - corner $CORNER"
       echo ".lib $TECH/combined/sky130.lib.spice $CORNER"
@@ -213,13 +206,12 @@ PY
     ngspice -b tb_$1.spice > sim_$1.log 2>&1
     grep -E "^[A-Za-z_][A-Za-z0-9_]*[[:space:]]+=[[:space:]]+[-+0-9.eE]+" sim_$1.log \
       | awk '{print $1, $3}' | awk '!seen[$1]++' > res_$1.txt
-    [ -s res_$1.txt ]
+    [ -s res_$1.txt ] && ! grep -qiE '^[[:space:]]*Error' sim_$1.log
   }
   SIMS="pre"
-  run_sim pre "$SCH" && stat "5. Pre-layout simulation" "OK" || stat "5. Pre-layout simulation" "ERROR (see sim_pre.log)"
+  run_sim pre "$SCH" && stat "5. Pre-layout simulation" "OK" || stat "5. Pre-layout simulation" "ERROR (measurement missing, see sim_pre.log; is the pin order of Xdut the same as .subckt?)"
   if [ $PEX_OK = 1 ]; then
     for k in c rc; do
-      msg=$(mk_wrap pex_$k.spice dut_post_$k.spice); [ -n "$msg" ] && note "     $msg"
       run_sim post_$k dut_post_$k.spice && stat "5. Post-layout simulation ($k)" "OK" || stat "5. Post-layout simulation ($k)" "ERROR (see sim_post_$k.log)"
       SIMS="$SIMS post_$k"
     done
@@ -288,7 +280,7 @@ PY
     note "     Interactive: cd $OUT && ngspice view_waves.cir"
   fi
 else
-  stat "5. Simulation" "SKIPPED (no testbench -b)"
+  stat "5. Simulation" "SKIPPED (no TB= in the .conf; use run_tb with your xschem testbench)"
 fi
 note "------------------------------------------------------------------"
 note "Results folder: $OUT"

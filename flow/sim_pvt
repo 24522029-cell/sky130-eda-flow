@@ -22,7 +22,7 @@ def main():
     a = ap.parse_args()
     conf = S.load(a.conf)
     if not conf.get("TB") or not os.path.isfile(conf["TB"]):
-        S.die("testbench not found (TB= in the .conf)")
+        S.die("no text testbench (TB= in the .conf). For a testbench drawn in xschem use run_tb, e.g. run_tb tb_%s.sch -c tt,ss,ff,sf,fs -t=-40,27,125" % conf["TOP"])
     tb = open(conf["TB"], encoding="utf-8").read()
     if not re.search(r"^\s*\.param\s+SUP\s*=", tb, re.M | re.I):
         S.die("the testbench needs a '.param SUP=1.8' line so that the supply can be changed")
